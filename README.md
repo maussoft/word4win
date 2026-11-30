@@ -11,7 +11,7 @@ in the RichEdit control of Windows. Unlike WordPad it also reads and writes
 Markdown and HTML, reads Word (.docx) and LibreOffice (.odt) documents, and
 exports PDF. The print preview has a scale.
 
-![word4win screenshot](screenshot.png?update)
+![word4win screenshot](screenshot1.png)
 
 ## Features
 
