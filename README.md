@@ -35,8 +35,10 @@ exports PDF. The print preview has a scale.
 - Undo and redo of many steps.
 - Paste keeps the formatting of what is copied in a browser (Firefox,
   Chrome, Edge) or in another program that copies HTML: headings, lists,
-  tables, links, pictures, bold, italic, underline, fonts, sizes, colours
-  and the colours of highlighted code. Paste as text leaves all of it out.
+  tables, links, pictures, bold, italic, underline, colours and the colours
+  of highlighted code. The text gets the styles of the editor (Normal,
+  Heading 1 to 6, Quote and Code), not the font and size of the web page.
+  Paste as text leaves all of it out.
 - Find and Replace with match case and whole word.
 - Ctrl+click opens a link.
 - Recent documents in the File menu, a file dropped on the window opens it.

@@ -87,15 +87,15 @@ func WriteRTF(d *Document) []byte {
 }
 
 // WriteRTFFragment converts a document to RTF for pasting it at the caret.
-// font and size are those of the text there, which text without a font or
-// a size of its own gets ("" and 0 for the defaults).
 //
 // The last paragraph is written without its end when it has no formatting
 // of its own: the text after the caret follows it. So a single line of
 // text joins the paragraph it is pasted in, and a list or a heading stays
-// a paragraph of its own.
+// a paragraph of its own. Such a single line takes font and size, those
+// of the text at the caret, for its text that has none ("" and 0 for the
+// defaults); paragraphs are in the default font and size, the Normal style.
 func WriteRTFFragment(d *Document, font string, size float64) []byte {
-	w := &rtfWriter{defFont: font, defSize: size}
+	w := &rtfWriter{}
 	w.font(DefaultFont)
 	w.font("Symbol")
 	blocks := d.Blocks
@@ -104,6 +104,9 @@ func WriteRTFFragment(d *Document, font string, size float64) []byte {
 		if p, ok := blocks[n-1].(*Paragraph); ok && isPlainPara(p) {
 			last, blocks = p, blocks[:n-1]
 		}
+	}
+	if len(blocks) == 0 {
+		w.defFont, w.defSize = font, size
 	}
 	var body bytes.Buffer
 	w.blocks(&body, blocks)

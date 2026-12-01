@@ -113,7 +113,8 @@ func (a *App) pasteHTML() bool {
 	download := len(web) > 0 && a.confirmDownload(web)
 	restore := waitCursor()
 	defer restore()
-	// Text without a font or a size of its own gets those at the caret.
+	// A line of text that is pasted into a paragraph gets the font and the
+	// size at the caret, where it has none of its own.
 	font, size := "", 0.0
 	cf := a.re.CharFormat()
 	if cf.Mask&cfmFace != 0 {
@@ -132,7 +133,6 @@ func (a *App) pasteHTML() bool {
 			return fetchPicture(ctx, a.version, address)
 		},
 		FontName: installedFont,
-		Size:     size,
 		MaxWidth: a.cfg.PaperWidth - a.cfg.MarginLeft - a.cfg.MarginRight,
 	})
 	if d == nil {

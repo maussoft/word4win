@@ -438,11 +438,8 @@ func roundSize(pt float64) float64 { return math.Round(pt*2) / 2 }
 
 // size is the font size of a style, for sizes that are relative to it.
 func (h *htmlReader) size(r *Run) float64 {
-	switch {
-	case r.Size > 0:
+	if r.Size > 0 {
 		return r.Size
-	case h.opt.Size > 0:
-		return h.opt.Size
 	}
 	return DefaultSize
 }

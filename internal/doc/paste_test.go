@@ -43,37 +43,40 @@ func para(t *testing.T, d *Document, i int) *Paragraph {
 }
 
 // A selection in a paragraph, as Chrome copies it: spans with the style
-// of the page on them.
+// of the page on them. That style is not kept: the text is Normal.
 func TestPasteChromeInline(t *testing.T) {
-	d := paste(t, `<span style="color: rgb(32, 33, 34); font-family: Georgia, serif; font-size: 14px; font-weight: 400; white-space: normal; background-color: rgb(255, 255, 255); display: inline !important; float: none;">The quick </span><b style="color: rgb(32, 33, 34); font-size: 14px;">brown</b><span style="font-size: 14px;"> fox <a href="/wiki/Fox" style="color: rgb(51, 102, 204); text-decoration: none;">jumps</a><sup style="line-height: 1; font-size: 11.2px;">[1]</sup></span><br class="Apple-interchange-newline">`,
+	page := `color: rgb(32, 33, 34); font-family: Georgia, serif; font-size: 14px; background-color: rgb(255, 255, 255);`
+	d := paste(t, `<span style="`+page+` font-weight: 400; white-space: normal; display: inline !important; float: none;">The quick </span><b style="`+page+`">brown</b><span style="`+page+`"> fox <a href="/wiki/Fox" style="color: rgb(51, 102, 204); text-decoration: underline;">jumps</a><sup style="line-height: 1; font-size: 11.2px;">[1]</sup> <span style="color: #c00000; font-size: 28px">red</span></span><br class="Apple-interchange-newline">`,
 		PasteOptions{})
 	if len(d.Blocks) != 1 {
 		t.Fatalf("%d blocks", len(d.Blocks))
 	}
 	p := para(t, d, 0)
-	if p.Text() != "The quick brown fox jumps[1]" {
+	if p.Text() != "The quick brown fox jumps[1] red" {
 		t.Errorf("text %q", p.Text())
 	}
-	r := p.Runs[0]
-	if r.Font != "Georgia" || r.Size != 10.5 || r.Color == nil || *r.Color != (Color{32, 33, 34}) {
+	if r := p.Runs[0]; r.Font != "" || r.Size != 0 || r.Color != nil || r.Highlight != nil {
 		t.Errorf("first run %+v", r)
-	}
-	if r.Highlight != nil {
-		t.Errorf("the white background of the page is a highlight: %+v", r.Highlight)
 	}
 	if !p.Runs[1].Bold || p.Runs[2].Bold {
 		t.Errorf("bold: %+v", p.Runs)
 	}
-	if link := p.Runs[3]; link.Link != "https://example.com/wiki/Fox" || link.Underline {
+	// A link looks like the links of the editor.
+	if link := p.Runs[3]; link.Link != "https://example.com/wiki/Fox" || link.Underline || link.Color != nil {
 		t.Errorf("link %+v", link)
 	}
-	if sup := p.Runs[4]; !sup.Super || sup.Size != 10.5 {
+	if sup := p.Runs[4]; !sup.Super || sup.Size != 0 {
 		t.Errorf("superscript %+v", sup)
 	}
-	// One line of text joins the paragraph it is pasted in.
-	rtf := string(WriteRTFFragment(d, "", 0))
-	if strings.Contains(rtf, `\par`) {
-		t.Errorf("a paragraph in %s", rtf)
+	// What differs from the text of the page stays: 28px in text of 14px
+	// is twice the default size.
+	if red := p.Runs[len(p.Runs)-1]; red.Color == nil || *red.Color != (Color{0xC0, 0, 0}) || red.Size != 2*DefaultSize {
+		t.Errorf("red %+v", red)
+	}
+	// One line of text joins the paragraph it is pasted in, in its font.
+	rtf := string(WriteRTFFragment(d, "Verdana", 14))
+	if strings.Contains(rtf, `\par`) || !strings.Contains(rtf, "Verdana") || !strings.Contains(rtf, `\fs28 The quick`) {
+		t.Errorf("rtf %s", rtf)
 	}
 }
 
@@ -92,12 +95,14 @@ func TestPasteChromeBlocks(t *testing.T) {
 		`<div>line one</div><div>line two</div><div><br></div><p>End.</p>`,
 		PasteOptions{FontName: fonts})
 
+	// A heading and a paragraph are those of the styles: not the font of
+	// the page, nor its margins.
 	h := para(t, d, 0)
-	if h.Heading != 2 || h.Runs[0].Size != 0 || h.Runs[0].Bold || h.Runs[0].Font != "Segoe UI" {
+	if h.Heading != 2 || h.Runs[0].Size != 0 || h.Runs[0].Bold || h.Runs[0].Font != "" || h.SpaceAfter != 0 {
 		t.Errorf("heading %+v %+v", h, h.Runs[0])
 	}
 	p := para(t, d, 1)
-	if p.SpaceAfter != 12 || p.Text() != "Some bold, italic, under, gone, code, large and small." {
+	if p.SpaceAfter != paraSpace || p.Text() != "Some bold, italic, under, gone, code, large and small." {
 		t.Errorf("paragraph %v %q", p.SpaceAfter, p.Text())
 	}
 	style := map[string]Run{}
@@ -110,7 +115,8 @@ func TestPasteChromeBlocks(t *testing.T) {
 	if c := style["code"]; c.Font != CodeFont || c.Size != CodeSize || c.Highlight == nil {
 		t.Errorf("code %+v", c)
 	}
-	if style["large"].Size != 18 || style["small"].Size != 10 || style["Some"].Size != 12 {
+	// The 16px of the page is the default size, other sizes go along.
+	if style["large"].Size != 16.5 || style["small"].Size != 9 || style["Some"].Size != 0 {
 		t.Errorf("sizes %+v", p.Runs)
 	}
 	one, two, nested := para(t, d, 2), para(t, d, 3), para(t, d, 4)
@@ -137,9 +143,10 @@ func TestPasteChromeBlocks(t *testing.T) {
 	if l := para(t, d, 9); l.Text() != "End." || l.SpaceAfter != paraSpace {
 		t.Errorf("last %q %v", l.Text(), l.SpaceAfter)
 	}
-	// Every block is a paragraph, but the text at the end runs on.
+	// Every block is a paragraph, but the text at the end runs on. The
+	// paragraphs are Normal: not in the font at the caret.
 	rtf := string(WriteRTFFragment(d, "Arial", 14))
-	if !strings.HasSuffix(strings.TrimSpace(rtf), "End.}}") || !strings.Contains(rtf, `\fs28 line one}\par`) || !strings.Contains(rtf, "Arial") {
+	if !strings.HasSuffix(strings.TrimSpace(rtf), "End.}}") || !strings.Contains(rtf, `\fs22 line one}\par`) || strings.Contains(rtf, "Arial") {
 		t.Errorf("rtf %s", rtf)
 	}
 }
@@ -164,21 +171,22 @@ func TestPasteFirefoxItems(t *testing.T) {
 func TestPasteGoogleDocs(t *testing.T) {
 	d := paste(t, `<meta charset='utf-8'><b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt;">`+
 		`<span style="font-size:11pt;font-family:Arial,sans-serif;color:#000000;background-color:transparent;font-weight:400;text-decoration:none;vertical-align:baseline;white-space:pre-wrap;">Plain  and </span>`+
-		`<span style="font-size:11pt;background-color:#ffff00;font-weight:700;font-style:italic;text-decoration:underline;vertical-align:baseline;white-space:pre-wrap;">marked</span>`+
-		`<span style="font-size:11pt;white-space:pre-wrap;"><span style="font-size:0.6em;vertical-align:super;">2</span></span></p>`+
-		`<ul><li dir="ltr" style="list-style-type:disc;"><p dir="ltr" role="presentation"><span>Item</span></p></li><ul><li><p><span>Nested</span></p></li></ul></ul></b>`,
+		`<span style="font-size:11pt;font-family:Arial,sans-serif;color:#000000;background-color:#ffff00;font-weight:700;font-style:italic;text-decoration:underline;vertical-align:baseline;white-space:pre-wrap;">marked</span>`+
+		`<span style="font-size:11pt;font-family:Arial,sans-serif;color:#000000;white-space:pre-wrap;"><span style="font-size:0.6em;vertical-align:super;">2</span></span></p>`+
+		`<ul><li dir="ltr" style="list-style-type:disc;"><p dir="ltr" role="presentation"><span style="font-size:11pt;font-family:Arial,sans-serif;color:#000000;">Item</span></p></li><ul><li><p><span style="font-size:11pt;font-family:Arial,sans-serif;color:#000000;">Nested</span></p></li></ul></ul></b>`,
 		PasteOptions{})
 	p := para(t, d, 0)
 	if p.Text() != "Plain  and marked2" || p.SpaceAfter != 0 {
 		t.Errorf("paragraph %q %v", p.Text(), p.SpaceAfter)
 	}
-	if r := p.Runs[0]; r.Bold || r.Font != "Arial" || r.Size != 11 || r.Highlight != nil {
+	// The Arial 11 in black of the document is Normal here.
+	if r := p.Runs[0]; r.Bold || r.Font != "" || r.Size != 0 || r.Color != nil || r.Highlight != nil {
 		t.Errorf("plain %+v", r)
 	}
 	if r := p.Runs[1]; !r.Bold || !r.Italic || !r.Underline || r.Highlight == nil || *r.Highlight != (Color{255, 255, 0}) {
 		t.Errorf("marked %+v", r)
 	}
-	if r := p.Runs[2]; !r.Super || r.Size != 11 {
+	if r := p.Runs[2]; !r.Super || r.Size != 0 {
 		t.Errorf("superscript %+v", r)
 	}
 	if item, nested := para(t, d, 1), para(t, d, 2); item.List == nil || nested.List == nil || nested.List.Level != 1 || nested.Text() != "Nested" {
@@ -186,8 +194,9 @@ func TestPasteGoogleDocs(t *testing.T) {
 	}
 }
 
-// Code: the lines of an editor (VS Code) and the <pre> of a web page keep
-// their spaces and their colours.
+// Code: the lines of an editor (VS Code) and the <pre> of a web page are
+// the Code style and keep their spaces. The colours of highlighted code
+// stay, but not those of a dark editor.
 func TestPasteCode(t *testing.T) {
 	d := paste(t, `<div style="color: #cccccc;background-color: #1f1f1f;font-family: Consolas, 'Courier New', monospace;font-size: 14px;white-space: pre;">`+
 		`<div><span style="color: #c586c0;">if</span><span style="color: #cccccc;"> x {</span></div><div><span style="color: #cccccc;">    </span><span style="color: #c586c0;">return</span></div><br><div><span style="color: #cccccc;">}</span></div></div>`,
@@ -195,14 +204,18 @@ func TestPasteCode(t *testing.T) {
 	if len(d.Blocks) != 4 {
 		t.Fatalf("%d blocks", len(d.Blocks))
 	}
-	if l := para(t, d, 1); l.Text() != "    return" || l.SpaceAfter != 0 {
+	if l := para(t, d, 1); l.Text() != "    return" || l.SpaceAfter != 0 || !l.Code {
 		t.Errorf("line %q %v", l.Text(), l.SpaceAfter)
 	}
-	if r := para(t, d, 0).Runs[0]; r.Font != "Consolas" || r.Color == nil || r.Highlight == nil || *r.Highlight != (Color{0x1f, 0x1f, 0x1f}) {
+	if r := para(t, d, 0).Runs[0]; r.Font != "" || r.Size != 0 || r.Color != nil || r.Highlight != nil {
 		t.Errorf("run %+v", r)
 	}
-	if l := para(t, d, 2); len(l.Runs) != 0 {
-		t.Errorf("blank line %+v", l.Runs)
+	// The empty line is a line of the code, the last line ends it.
+	if l := para(t, d, 2); len(l.Runs) != 0 || !l.Code {
+		t.Errorf("blank line %+v", l)
+	}
+	if l := para(t, d, 3); !l.Code || l.SpaceAfter != paraSpace {
+		t.Errorf("last line %+v", l)
 	}
 
 	d = paste(t, `<pre style="background-color: rgb(246, 248, 250); font-family: ui-monospace, monospace; font-size: 13.6px;"><code><span style="color: rgb(207, 34, 46);">import</span> os
@@ -394,8 +407,8 @@ func TestHTMLBrowserRules(t *testing.T) {
 	}
 }
 
-// The layout of paragraphs: indents, line spacing and the space between
-// them, where margins are not added up.
+// The layout of paragraphs: indents stay, the space between paragraphs
+// is that of the styles.
 func TestPasteParagraphs(t *testing.T) {
 	png, err := os.ReadFile("testdata/writer/picture.png") // 96 x 64
 	if err != nil {
@@ -405,13 +418,14 @@ func TestPasteParagraphs(t *testing.T) {
 		`<p style="margin-top: 24px">third</p><address>address</address><blockquote>quote<blockquote>in a quote</blockquote></blockquote>`+
 		`<p style="text-indent: -9999px"><img src="data:image/png;base64,`+base64.StdEncoding.EncodeToString(png)+`" height="32"></p>`, PasteOptions{})
 	first, second, third := para(t, d, 0), para(t, d, 1), para(t, d, 2)
-	if first.FirstIndent != 22 || first.LineSpacing != 1.75 || first.SpaceBefore != 0 || first.SpaceAfter != 0 {
+	// No margin under the first, but one above the second: a space.
+	if first.FirstIndent != 22 || first.LineSpacing != 0 || first.SpaceBefore != 0 || first.SpaceAfter != paraSpace {
 		t.Errorf("first %+v", first)
 	}
-	if second.SpaceBefore != 18 || second.SpaceAfter != 6 || second.LineSpacing != 0 || second.FirstIndent != 0 {
+	if second.SpaceBefore != 0 || second.SpaceAfter != paraSpace || second.FirstIndent != 0 {
 		t.Errorf("second %+v", second)
 	}
-	if third.SpaceBefore != 12 || third.SpaceAfter != paraSpace {
+	if third.SpaceBefore != 0 || third.SpaceAfter != paraSpace {
 		t.Errorf("third %+v", third)
 	}
 	if a := para(t, d, 3); !a.Runs[0].Italic {
@@ -449,5 +463,39 @@ func TestPasteTable(t *testing.T) {
 	w := d.Blocks[0].(*Table).ColWidths
 	if len(w) != 3 || w[0]+w[1]+w[2] < 399 || w[0]+w[1]+w[2] > 401 || w[0] > 60 || w[1] != w[2] {
 		t.Errorf("widths %v", w)
+	}
+}
+
+// Paragraphs get the styles of the editor by their look, where the HTML
+// does not say what they are.
+func TestPasteStyles(t *testing.T) {
+	page := `font-family: Verdana; font-size: 16px; color: rgb(51, 51, 51); background-color: rgb(250, 250, 250);`
+	d := paste(t, `<div style="`+page+` font-size: 32px; font-weight: 700">A title</div>`+
+		`<div style="`+page+` margin-bottom: 20px">Text of the page with <span style="color: rgb(136, 136, 136)">grey</span> and <b>bold</b> words in it.</div>`+
+		`<div style="`+page+` font-size: 21px; font-weight: 700">A smaller title</div>`+
+		`<div style="`+page+`"><span style="font-family: 'Courier New', monospace">a line of code</span></div>`+
+		`<blockquote style="`+page+` color: rgb(101, 109, 118); font-style: italic">A quote</blockquote>`+
+		`<h3 style="font-family: Georgia; color: rgb(0, 80, 160)">A real <i>heading</i></h3>`,
+		PasteOptions{})
+	title, text, small := para(t, d, 0), para(t, d, 1), para(t, d, 2)
+	if title.Heading != 1 || small.Heading != 3 || title.Runs[0].Bold || title.Runs[0].Size != 0 || title.Runs[0].Font != "" {
+		t.Errorf("titles %+v %+v", title, small)
+	}
+	if text.Heading != 0 || text.SpaceAfter != paraSpace {
+		t.Errorf("text %+v", text)
+	}
+	for _, r := range text.Runs {
+		if r.Font != "" || r.Size != 0 || r.Highlight != nil || (r.Color != nil) != (r.Text == "grey") {
+			t.Errorf("run %+v", r)
+		}
+	}
+	if code := para(t, d, 3); !code.Code || code.Runs[0].Font != "" {
+		t.Errorf("code %+v", code)
+	}
+	if quote := para(t, d, 4); !quote.Quote || quote.Runs[0].Color != nil || !quote.Runs[0].Italic {
+		t.Errorf("quote %+v", quote.Runs[0])
+	}
+	if h := para(t, d, 5); h.Heading != 3 || h.Runs[0].Font != "" || h.Runs[0].Color != nil || !h.Runs[1].Italic {
+		t.Errorf("heading %+v", h.Runs)
 	}
 }

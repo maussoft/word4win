@@ -23,9 +23,6 @@ type PasteOptions struct {
 	// no such font: of a list of fonts the first one that is there is
 	// taken. Without it the first of the list is taken.
 	FontName func(family string) string
-	// Size is the font size of the text that is pasted into, which sizes
-	// like 1.5em are relative to; 0 is the default size.
-	Size float64
 	// MaxWidth is the width of the widest picture, in points; 0 is no
 	// limit.
 	MaxWidth float64
@@ -39,8 +36,9 @@ type PasteOptions struct {
 // Other than ReadHTML it reads what a page looks like more than what a
 // file says: font sizes relative to the text around them, the space
 // between paragraphs, the colours of highlighted code and the pictures of
-// the web. It leaves out a white background and text colours that cannot
-// be read on the white page, and a heading gets the size of its level.
+// the web. Then it makes the paragraphs those of the styles of the editor
+// (see styles), and leaves out the text colours that cannot be read on
+// the white page.
 func ReadClipboardHTML(data []byte, opt PasteOptions) *Document {
 	h, body := pasteReader(data, opt)
 	if h == nil {
@@ -50,6 +48,8 @@ func ReadClipboardHTML(data []byte, opt PasteOptions) *Document {
 	h.fetch(body)
 	h.block(body, htmlCtx{after: paraSpace})
 	h.flush()
+	d.Normalize()
+	styles(d)
 	d.Normalize()
 	var paras []*Paragraph
 	flattenParagraphs(d.Blocks, &paras)
@@ -366,4 +366,221 @@ func legible(p *Paragraph) {
 			r.Color = nil
 		}
 	}
+}
+
+// styles makes the paragraphs of pasted HTML those of the styles of the
+// editor, as near as their look allows: Normal, Heading 1 to 6, Quote and
+// Code. A web page has its own font, size and colour on all of its text;
+// pasted, that text is Normal. What differs from it stays: bold, italic,
+// another colour, a larger or smaller size. So the pasted text looks like
+// the text around it, and saves as the same headings, quotes and code.
+func styles(d *Document) {
+	var all []*Paragraph
+	flattenParagraphs(d.Blocks, &all)
+
+	// Code is a paragraph of text in a fixed-width font, and the empty
+	// lines in it.
+	for i, blk := range d.Blocks {
+		p, ok := blk.(*Paragraph)
+		if !ok || p.Code || p.Heading > 0 || p.List != nil || p.Rule {
+			continue
+		}
+		if len(p.Runs) == 0 {
+			prev, _ := d.Blocks[max(i-1, 0)].(*Paragraph)
+			next, _ := d.Blocks[min(i+1, len(d.Blocks)-1)].(*Paragraph)
+			p.Code = i > 0 && prev != nil && prev.Code && next != nil && next != p && isCodePara(next)
+			continue
+		}
+		if isCodePara(p) {
+			p.Code = true
+			// The colours of a dark editor are for its dark background.
+			if g := p.Runs[0].Highlight; g != nil && luminance(*g) < 0.5 {
+				for k := range p.Runs {
+					p.Runs[k].Color = nil
+				}
+			}
+		}
+	}
+
+	// The style of the page: what most of its text has. Code and headings
+	// have their own.
+	fonts, sizes, colors, grounds, codeColors := map[string]int{}, map[float64]int{}, map[Color]int{}, map[Color]int{}, map[Color]int{}
+	text, code := 0, 0
+	for _, p := range all {
+		for _, r := range p.Runs {
+			n := len(strings.TrimSpace(r.Text))
+			switch {
+			case r.Image != nil || n == 0:
+			case p.Code:
+				code += n
+				if r.Color != nil {
+					codeColors[*r.Color] += n
+				}
+			case p.Heading == 0 && !IsMonospace(r.Font):
+				text += n
+				fonts[r.Font] += n
+				sizes[r.Size] += n
+				if r.Highlight != nil {
+					grounds[*r.Highlight] += n
+				}
+				if r.Color != nil && r.Link == "" {
+					colors[*r.Color] += n
+				}
+			}
+		}
+	}
+	font, size := most(fonts), most(sizes)
+	color, colored := mostColor(colors, text)
+	ground, grounded := mostColor(grounds, text)
+	codeColor, codeColored := mostColor(codeColors, code)
+
+	// A paragraph of large bold text is a heading.
+	body := size
+	if body == 0 {
+		body = DefaultSize
+	}
+	for _, blk := range d.Blocks {
+		p, ok := blk.(*Paragraph)
+		if !ok || p.Code || p.Heading > 0 || p.List != nil || p.Quote || p.Rule || len([]rune(p.Text())) > 200 {
+			continue
+		}
+		large := 0.0
+		for _, r := range p.Runs {
+			if r.Image == nil && strings.TrimSpace(r.Text) != "" && (!r.Bold || large != 0 && r.Size != large) {
+				large = -1
+				break
+			} else if r.Image == nil && strings.TrimSpace(r.Text) != "" {
+				large = r.Size
+			}
+		}
+		if large < 1.15*body {
+			continue
+		}
+		p.Heading = 1
+		for level := 2; level <= 4; level++ {
+			if math.Abs(HeadingSize(level)/DefaultSize-large/body) < math.Abs(HeadingSize(p.Heading)/DefaultSize-large/body) {
+				p.Heading = level
+			}
+		}
+		for i := range p.Runs {
+			p.Runs[i].Bold, p.Runs[i].Size = false, 0
+		}
+	}
+
+	for _, p := range all {
+		// In a heading and a quote the font and the colour of all of its
+		// text are those of the style.
+		own := p.Heading > 0 || p.Quote
+		ownFont, ownColor := "", (*Color)(nil)
+		for i, r := range p.Runs {
+			if r.Image != nil || r.Link != "" {
+				continue
+			}
+			if i == 0 || ownFont == r.Font {
+				ownFont = r.Font
+			} else {
+				ownFont = "\x00"
+			}
+			if i == 0 || sameColor(ownColor, r.Color) {
+				ownColor = r.Color
+			} else {
+				ownColor = &Color{1, 2, 3}
+				own = false
+			}
+		}
+		for i := range p.Runs {
+			r := &p.Runs[i]
+			if r.Image != nil {
+				continue
+			}
+			if r.Link != "" {
+				r.Color, r.Underline = nil, false // a link looks like the links here
+			}
+			mono := IsMonospace(r.Font)
+			switch {
+			case p.Code:
+				r.Font, r.Size, r.Highlight = "", 0, nil
+				if codeColored && r.Color != nil && *r.Color == codeColor {
+					r.Color = nil
+				}
+			case mono: // code in a line: as it was read
+			default:
+				if r.Font == font || p.Heading > 0 && r.Font == ownFont {
+					r.Font = ""
+				}
+				switch {
+				case r.Size == size || p.Heading > 0:
+					r.Size = 0
+				case r.Size > 0 && size > 0:
+					r.Size = roundSize(r.Size * DefaultSize / size)
+				}
+				if grounded && r.Highlight != nil && *r.Highlight == ground {
+					r.Highlight = nil // the background of the page
+				}
+			}
+			// Not light text of a dark page that keeps its dark background.
+			dark := r.Highlight != nil && luminance(*r.Highlight) < 0.5
+			if r.Color != nil && !dark && (colored && *r.Color == color || own && sameColor(r.Color, ownColor)) {
+				r.Color = nil
+			}
+		}
+	}
+
+	// The space between paragraphs is that of the styles: 6 points after
+	// a paragraph, or none where the page had none (lines of a <div>).
+	// Margins and line heights of the page are not kept.
+	spacing := func(blocks []Block) {
+		for i, blk := range blocks {
+			p, ok := blk.(*Paragraph)
+			if !ok {
+				continue
+			}
+			next, _ := blocks[min(i+1, len(blocks)-1)].(*Paragraph)
+			if next == p {
+				next = nil
+			}
+			gap := p.SpaceAfter
+			if next != nil {
+				gap += next.SpaceBefore
+			}
+			switch {
+			case p.Heading > 0:
+				p.SpaceAfter = 0 // the writers give a heading its own
+			case p.Code && next != nil && next.Code:
+				p.SpaceAfter = 0
+			case p.Code || gap > 0:
+				p.SpaceAfter = paraSpace
+			default:
+				p.SpaceAfter = 0
+			}
+			p.SpaceBefore, p.LineSpacing = 0, 0
+		}
+	}
+	spacing(d.Blocks)
+	for _, p := range all {
+		p.SpaceBefore, p.LineSpacing = 0, 0
+	}
+}
+
+// most returns the key with the highest count; the zero value when there
+// is none.
+func most[K comparable](counts map[K]int) K {
+	var best K
+	n := 0
+	for k, c := range counts {
+		if c > n {
+			best, n = k, c
+		}
+	}
+	return best
+}
+
+// mostColor returns the colour that more than half of the text has (of
+// all characters), when that is a colour of plain text or of a page:
+// black, white or a grey, also a tinted one. A real colour is never the
+// style of a page.
+func mostColor(counts map[Color]int, all int) (Color, bool) {
+	c := most(counts)
+	grey := int(max(c.R, c.G, c.B))-int(min(c.R, c.G, c.B)) <= 48
+	return c, grey && counts[c]*2 > all
 }
