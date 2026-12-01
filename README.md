@@ -33,6 +33,10 @@ exports PDF. The print preview has a scale.
   drag the markers to change them.
 - The status bar counts words and characters.
 - Undo and redo of many steps.
+- Paste keeps the formatting of what is copied in a browser (Firefox,
+  Chrome, Edge) or in another program that copies HTML: headings, lists,
+  tables, links, pictures, bold, italic, underline, fonts, sizes, colours
+  and the colours of highlighted code. Paste as text leaves all of it out.
 - Find and Replace with match case and whole word.
 - Ctrl+click opens a link.
 - Recent documents in the File menu, a file dropped on the window opens it.
@@ -62,7 +66,7 @@ exports PDF. The print preview has a scale.
   `<name>-<hash>.png`. Fonts, colours, sizes and alignment cannot be
   expressed in Markdown; Save asks before it drops them.
 - HTML keeps what Markdown keeps, plus fonts, sizes, colours, highlights,
-  alignment and indents. Pictures are embedded as data URLs.
+  alignment, indents and line spacing. Pictures are embedded as data URLs.
 - DOCX and ODT are read with their styles: headings, lists (bullets, numbers,
   letters and Roman numerals), tables (also nested ones), links, pictures
   (PNG, JPEG, GIF, BMP), fonts, sizes, colours, highlights, indents and
@@ -154,7 +158,10 @@ and `word4win /p file` prints it on the default printer.
 
 Settings (window, ruler, status bar, word wrap, units, page setup, scale,
 find options and recent documents) are in `%APPDATA%\word4win\settings.json`.
-The only network access is the update check you start yourself.
+The only network access is the update check you start yourself, and the
+pictures of a web page that you paste: the clipboard has their addresses
+only, so word4win asks whether it may download them. Pictures in files that
+you open are not downloaded.
 
 ## Build (on Linux)
 
@@ -223,7 +230,7 @@ token from the SimplySign mobile app. SimplySign Desktop is not needed.
 - `internal/pdf`: PDF output (with go-pdf/fpdf).
 - `internal/ui`: the window. `app.go` the commands, menus and formatting,
   `toolbar.go` the menu row and the toolbars, `ruler.go`, `statusbar.go`, `richedit.go` the
-  RichEdit control, `files.go` opening and saving, `print.go` page setup,
+  RichEdit control, `files.go` opening and saving, `clipboard.go` pasting HTML, `print.go` page setup,
   printing and drawing pages, `preview.go` the print preview, `dialogs.go`
   Find, Font, Paragraph, Date and time, Link and About, `theme.go` light and
   dark.

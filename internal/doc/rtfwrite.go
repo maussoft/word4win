@@ -43,9 +43,16 @@ const (
 type rtfWriter struct {
 	fonts  []string
 	colors []Color
+	// The font and the size of text that has none: the defaults, or
+	// those of the text that a fragment is pasted in.
+	defFont string
+	defSize float64
 }
 
 func (w *rtfWriter) font(name string) int {
+	if name == "" {
+		name = w.defFont
+	}
 	if name == "" {
 		name = DefaultFont
 	}
@@ -76,7 +83,51 @@ func WriteRTF(d *Document) []byte {
 	w.font("Symbol")
 	var body bytes.Buffer
 	w.blocks(&body, d.Blocks)
+	return w.document(body.Bytes())
+}
 
+// WriteRTFFragment converts a document to RTF for pasting it at the caret.
+// font and size are those of the text there, which text without a font or
+// a size of its own gets ("" and 0 for the defaults).
+//
+// The last paragraph is written without its end when it has no formatting
+// of its own: the text after the caret follows it. So a single line of
+// text joins the paragraph it is pasted in, and a list or a heading stays
+// a paragraph of its own.
+func WriteRTFFragment(d *Document, font string, size float64) []byte {
+	w := &rtfWriter{defFont: font, defSize: size}
+	w.font(DefaultFont)
+	w.font("Symbol")
+	blocks := d.Blocks
+	var last *Paragraph
+	if n := len(blocks); n > 0 {
+		if p, ok := blocks[n-1].(*Paragraph); ok && isPlainPara(p) {
+			last, blocks = p, blocks[:n-1]
+		}
+	}
+	var body bytes.Buffer
+	w.blocks(&body, blocks)
+	switch {
+	case last == nil:
+	case len(blocks) == 0: // only text
+		for i := range last.Runs {
+			w.run(&body, &last.Runs[i])
+		}
+	default:
+		w.paragraph(&body, last, 0, 0)
+	}
+	return w.document(body.Bytes())
+}
+
+// isPlainPara tells whether a paragraph has no formatting of its own, apart
+// from the space after it.
+func isPlainPara(p *Paragraph) bool {
+	return p.List == nil && p.Heading == 0 && !p.Quote && !p.Code && !p.Rule && !p.PageBreakBefore &&
+		p.Align == AlignLeft && p.LeftIndent == 0 && p.RightIndent == 0 && p.FirstIndent == 0
+}
+
+// document puts the font and colour tables around the text.
+func (w *rtfWriter) document(body []byte) []byte {
 	var out bytes.Buffer
 	out.WriteString(`{\rtf1\ansi\ansicpg1252\deff0\nouicompat\deflang1033{\fonttbl`)
 	for i, f := range w.fonts {
@@ -95,7 +146,7 @@ func WriteRTF(d *Document) []byte {
 		out.WriteString("}\r\n")
 	}
 	out.WriteString(`\viewkind4\uc1` + "\r\n")
-	out.Write(body.Bytes())
+	out.Write(body)
 	out.WriteString("}\r\n")
 	return out.Bytes()
 }
@@ -233,6 +284,9 @@ func (w *rtfWriter) run(b *bytes.Buffer, r *Run) {
 	// Every run sets all of its formatting: some readers (Wine's RichEdit)
 	// do not restore it at the end of a group.
 	size := r.Size
+	if size <= 0 {
+		size = w.defSize
+	}
 	if size <= 0 {
 		size = DefaultSize
 	}

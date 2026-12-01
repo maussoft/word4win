@@ -8,6 +8,8 @@ import (
 	_ "image/gif" // pictures inserted from GIF files
 	"image/png"
 	"io"
+
+	_ "golang.org/x/image/webp" // pictures of web pages
 )
 
 func encodePNG(w io.Writer, img image.Image) error {
@@ -146,7 +148,7 @@ func field(v, mask uint32) uint8 {
 }
 
 // LoadImage reads a picture file for inserting: PNG and JPEG are kept as
-// they are, GIF and BMP are converted to PNG. The size is the pixel size
+// they are, GIF, BMP and WebP are converted to PNG. The size is the pixel size
 // at 96 dpi.
 func LoadImage(data []byte) (*Image, error) {
 	if len(data) > 2 && data[0] == 'B' && data[1] == 'M' && len(data) > 14 {

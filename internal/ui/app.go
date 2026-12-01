@@ -1517,6 +1517,14 @@ func editorProc(hwnd, msg, wParam, lParam, id, ref uintptr) uintptr {
 			a.updateRuler()
 		}
 		return r
+	case co.WM_PASTE:
+		if a != nil && a.pasteHTML() {
+			return 0
+		}
+	case co.WM_KEYDOWN:
+		if a != nil && isPasteKey(co.VK(wParam)) && a.pasteHTML() {
+			return 0
+		}
 	}
 	r, _, _ := procDefSubclassProc.Call(hwnd, msg, wParam, lParam)
 	return r

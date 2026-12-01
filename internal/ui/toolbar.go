@@ -319,21 +319,11 @@ func comboAdd(h win.HWND, s string) {
 	h.SendMessage(co.CB_ADDSTRING, 0, win.LPARAM(unsafe.Pointer(utf16Ptr(s))))
 }
 
-// fillFontCombo lists the installed font families, as GDI knows them.
+// fillFontCombo lists the installed font families.
 func fillFontCombo(h win.HWND) {
-	seen := map[string]bool{}
-	hdc, _, _ := procGetDC.Call(0)
-	defer procReleaseDC.Call(0, hdc)
-	lf := logFont{CharSet: 1} // DEFAULT_CHARSET
-	cb := syscall.NewCallback(func(elf *logFont, tm uintptr, fontType uint32, lparam uintptr) uintptr {
-		name := elf.face()
-		if name != "" && name[0] != '@' && !seen[name] {
-			seen[name] = true
-			comboAdd(h, name)
-		}
-		return 1
-	})
-	procEnumFontFamiliesExW.Call(hdc, uintptr(unsafe.Pointer(&lf)), cb, 0, 0)
+	for _, name := range fontFamilies() {
+		comboAdd(h, name)
+	}
 }
 
 func (tb *Toolbar) createTooltip() {

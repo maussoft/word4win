@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"html"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -29,7 +31,7 @@ func ReadHTML(src []byte, baseDir string) *Document {
 	if body == nil {
 		body = root
 	}
-	h.block(body, htmlCtx{})
+	h.block(body, htmlCtx{after: paraSpace})
 	h.flush()
 	if len(d.Blocks) == 0 {
 		d.Blocks = []Block{&Paragraph{}}
@@ -54,10 +56,16 @@ type htmlCtx struct {
 	out     *[]Block // nil: the document
 	quote   bool
 	pre     bool
+	keep    bool   // white-space: pre, the spaces and line ends of the text count
+	caps    string // text-transform
 	align   Align
 	heading int
 	list    *List   // the list of the item being read
 	indent  float64 // margin-left of the paragraphs, in points
+	first   float64 // text-indent: the indent of their first line
+	before  float64 // the space before the paragraphs
+	after   float64 // the space after the paragraphs
+	line    float64 // their line spacing
 	inItem  bool
 	level   int // list nesting, when inList
 	inList  bool
@@ -69,9 +77,16 @@ type htmlReader struct {
 	base      string
 	cur       *Paragraph
 	curOut    *[]Block
+	curKeep   bool // the current paragraph keeps its spaces
 	first     bool // the next paragraph is the first of a list item
 	itemList  *List
 	itemStart int
+
+	// For the HTML of the clipboard, see ReadClipboardHTML.
+	paste  bool
+	opt    PasteOptions
+	source *url.URL          // the page it was copied from
+	images map[string]*Image // the downloaded pictures, by URL
 }
 
 func (h *htmlReader) add(out *[]Block, b Block) {
@@ -90,7 +105,10 @@ func (h *htmlReader) para(ctx htmlCtx) *Paragraph {
 	}
 	p := &Paragraph{Align: ctx.align, Quote: ctx.quote, Code: ctx.pre, Heading: ctx.heading, LeftIndent: ctx.indent}
 	if !ctx.pre && ctx.heading == 0 && !ctx.inList {
-		p.SpaceAfter = paraSpace
+		p.SpaceBefore, p.SpaceAfter, p.FirstIndent = ctx.before, ctx.after, ctx.first
+	}
+	if !ctx.pre {
+		p.LineSpacing = ctx.line
 	}
 	if ctx.inList {
 		if h.first && ctx.list != nil {
@@ -106,7 +124,7 @@ func (h *htmlReader) para(ctx htmlCtx) *Paragraph {
 			p.LeftIndent = listStep * float64(ctx.level+1)
 		}
 	}
-	h.cur, h.curOut = p, ctx.out
+	h.cur, h.curOut, h.curKeep = p, ctx.out, false
 	return p
 }
 
@@ -117,8 +135,15 @@ func (h *htmlReader) flush() {
 		return
 	}
 	h.cur = nil
+	// A line break at the end of a block is not shown; on its own it is an
+	// empty paragraph.
+	blank := false
+	if n := len(p.Runs); n > 0 && !p.Code && p.Runs[n-1].Image == nil && strings.HasSuffix(p.Runs[n-1].Text, "\n") {
+		p.Runs[n-1].Text = strings.TrimSuffix(p.Runs[n-1].Text, "\n")
+		blank = true
+	}
 	// Trim the white space at the edges of a paragraph.
-	if !p.Code {
+	if !p.Code && !h.curKeep {
 		for len(p.Runs) > 0 && p.Runs[0].Image == nil && strings.TrimLeft(p.Runs[0].Text, " ") == "" {
 			p.Runs = p.Runs[1:]
 		}
@@ -138,8 +163,23 @@ func (h *htmlReader) flush() {
 			p.Runs = p.Runs[:len(p.Runs)-1]
 		}
 	}
-	if len(p.Runs) == 0 && p.List == nil && !p.Code {
+	if len(p.Runs) == 0 && p.List == nil && !p.Code && !blank {
 		return
+	}
+	// The margins of two blocks are not added up: the largest one is the
+	// space between them. Before the first block there is none.
+	if p.SpaceBefore > 0 {
+		blocks := h.doc.Blocks
+		if h.curOut != nil {
+			blocks = *h.curOut
+		}
+		above := p.SpaceBefore
+		if len(blocks) > 0 {
+			if prev, ok := blocks[len(blocks)-1].(*Paragraph); ok {
+				above = prev.SpaceAfter
+			}
+		}
+		p.SpaceBefore = math.Max(0, p.SpaceBefore-above)
 	}
 	h.add(h.curOut, p)
 }
@@ -165,54 +205,189 @@ func styleProps(s string) map[string]string {
 	return m
 }
 
-var namedColors = map[string]Color{
-	"black": {0, 0, 0}, "white": {255, 255, 255}, "red": {255, 0, 0}, "green": {0, 128, 0}, "blue": {0, 0, 255},
-	"yellow": {255, 255, 0}, "gray": {128, 128, 128}, "grey": {128, 128, 128}, "silver": {192, 192, 192},
-	"maroon": {128, 0, 0}, "purple": {128, 0, 128}, "fuchsia": {255, 0, 255}, "magenta": {255, 0, 255},
-	"lime": {0, 255, 0}, "olive": {128, 128, 0}, "navy": {0, 0, 128}, "teal": {0, 128, 128}, "aqua": {0, 255, 255},
-	"cyan": {0, 255, 255}, "orange": {255, 165, 0}, "darkred": {139, 0, 0}, "darkblue": {0, 0, 139},
-	"darkgreen": {0, 100, 0}, "brown": {165, 42, 42}, "pink": {255, 192, 203},
-}
-
+// parseCSSColor reads a colour: a name, #rgb, #rrggbb, rgb() or hsl(). A
+// colour that is partly transparent is what it looks like on white; nil is
+// no colour, or a transparent one.
 func parseCSSColor(s string) *Color {
 	s = strings.ToLower(strings.TrimSpace(s))
-	if c, ok := namedColors[s]; ok {
-		return &c
+	if v, ok := namedColors[s]; ok {
+		return &Color{uint8(v >> 16), uint8(v >> 8), uint8(v)}
 	}
-	if strings.HasPrefix(s, "#") && len(s) == 4 {
+	if strings.HasPrefix(s, "#") && (len(s) == 4 || len(s) == 5) {
 		s = "#" + string([]byte{s[1], s[1], s[2], s[2], s[3], s[3]})
+	}
+	if strings.HasPrefix(s, "#") && len(s) == 9 {
+		s = s[:7] // without the alpha
 	}
 	if c, ok := parseHexColor(s); ok {
 		return c
 	}
-	if strings.HasPrefix(s, "rgb") {
-		open, end := strings.IndexByte(s, '('), strings.IndexByte(s, ')')
-		if open > 0 && end > open {
-			parts := strings.FieldsFunc(s[open+1:end], func(r rune) bool { return r == ',' || r == ' ' || r == '/' })
-			if len(parts) >= 3 {
-				var v [3]uint8
-				for i := 0; i < 3; i++ {
-					f, err := strconv.ParseFloat(strings.TrimSuffix(parts[i], "%"), 64)
-					if err != nil {
-						return nil
-					}
-					if strings.HasSuffix(parts[i], "%") {
-						f *= 2.55
-					}
-					v[i] = uint8(math.Max(0, math.Min(255, f)))
-				}
-				if len(parts) >= 4 && (parts[3] == "0" || parts[3] == "0%") {
-					return nil // transparent
-				}
-				return &Color{v[0], v[1], v[2]}
-			}
-		}
+	open, end := strings.IndexByte(s, '('), strings.IndexByte(s, ')')
+	if open < 0 || end < open || !strings.HasPrefix(s, "rgb") && !strings.HasPrefix(s, "hsl") {
+		return nil
 	}
-	return nil
+	parts := strings.FieldsFunc(s[open+1:end], func(r rune) bool { return r == ',' || r == ' ' || r == '/' })
+	if len(parts) < 3 {
+		return nil
+	}
+	var v [4]float64
+	v[3] = 1
+	for i := 0; i < len(parts) && i < 4; i++ {
+		f, err := strconv.ParseFloat(strings.TrimRight(parts[i], "%deg"), 64)
+		if err != nil {
+			return nil
+		}
+		percent := strings.HasSuffix(parts[i], "%")
+		switch {
+		case i == 3 && percent:
+			f /= 100
+		case s[0] == 'h' && (i == 1 || i == 2):
+			f /= 100 // saturation and lightness
+		case s[0] == 'r' && i < 3 && percent:
+			f *= 2.55
+		}
+		v[i] = f
+	}
+	if s[0] == 'h' {
+		v[0], v[1], v[2] = hslToRGB(v[0], v[1], v[2])
+	}
+	alpha := math.Max(0, math.Min(1, v[3]))
+	if alpha == 0 {
+		return nil // transparent
+	}
+	var c [3]uint8
+	for i := range c {
+		c[i] = uint8(math.Round(math.Max(0, math.Min(255, v[i]))*alpha + 255*(1-alpha)))
+	}
+	return &Color{c[0], c[1], c[2]}
 }
 
-// applyStyle changes a run style with CSS.
-func applyCSS(r *Run, css map[string]string) {
+// hslToRGB converts a hue in degrees and a saturation and lightness from 0
+// to 1 to red, green and blue from 0 to 255.
+func hslToRGB(h, s, l float64) (r, g, b float64) {
+	h = math.Mod(math.Mod(h, 360)+360, 360) / 30
+	a := s * math.Min(l, 1-l)
+	f := func(n float64) float64 {
+		k := math.Mod(n+h, 12)
+		return 255 * (l - a*math.Max(-1, math.Min(math.Min(k-3, 9-k), 1)))
+	}
+	return f(0), f(8), f(4)
+}
+
+// tagStyle applies what a tag itself means to the style of its text.
+func (h *htmlReader) tagStyle(n *xhtml.Node, r *Run) {
+	switch n.DataAtom {
+	case atom.B, atom.Strong:
+		r.Bold = true
+	case atom.I, atom.Em, atom.Cite, atom.Var, atom.Dfn, atom.Address:
+		r.Italic = true
+	case atom.U, atom.Ins:
+		r.Underline = true
+	case atom.S, atom.Del, atom.Strike:
+		r.Strike = true
+	case atom.Sub:
+		r.Sub, r.Super = true, false
+	case atom.Sup:
+		r.Super, r.Sub = true, false
+	case atom.Mark:
+		r.Highlight = &Color{0xFF, 0xFF, 0x00}
+	case atom.Small:
+		if h.paste {
+			r.Size = roundSize(h.size(r) / 1.2)
+		}
+	case atom.Big:
+		if h.paste {
+			r.Size = roundSize(h.size(r) * 1.2)
+		}
+	case atom.Font:
+		if c := parseCSSColor(attr(n, "color")); c != nil {
+			r.Color = c
+		}
+		if f := h.fontFamily(attr(n, "face")); f != "" {
+			r.Font = f
+		}
+		if s := atoiDefault(attr(n, "size"), 0); s >= 1 && s <= 7 {
+			r.Size = []float64{0, 7.5, 10, 12, 13.5, 18, 24, 36}[s]
+		}
+	}
+}
+
+// style applies a tag and its style attribute to the context of what is
+// in it. The attribute comes last: <b style="font-weight: normal"> is not
+// bold.
+func (h *htmlReader) style(n *xhtml.Node, css map[string]string, ctx *htmlCtx) {
+	parent := ctx.run
+	h.tagStyle(n, &ctx.run)
+	h.applyCSS(&ctx.run, &parent, css, ctx.heading > 0)
+	if h.paste && (n.DataAtom == atom.Sup || n.DataAtom == atom.Sub) {
+		ctx.run.Size = parent.Size // raised and lowered text is small already
+	}
+	switch css["white-space"] {
+	case "pre", "pre-wrap", "break-spaces":
+		ctx.keep = true
+	case "normal", "nowrap", "pre-line":
+		ctx.keep = false
+	}
+	switch css["white-space-collapse"] {
+	case "preserve", "break-spaces":
+		ctx.keep = true
+	case "collapse", "preserve-breaks":
+		ctx.keep = false
+	}
+	if v, ok := css["text-transform"]; ok {
+		ctx.caps = v
+	}
+}
+
+// paraStyle applies the style attribute of a block to its paragraphs: the
+// line spacing and the indent of the first line.
+func (h *htmlReader) paraStyle(css map[string]string, ctx *htmlCtx) {
+	if v, ok := css["line-height"]; ok {
+		ctx.line = h.lineSpacing(v, &ctx.run)
+	}
+	// Not the far indents that hide text.
+	if pt, ok := h.length(css["text-indent"], &ctx.run); ok && math.Abs(pt) <= 144 {
+		ctx.first = pt
+	}
+}
+
+// length reads a length in points, also one in em: the font size.
+func (h *htmlReader) length(v string, r *Run) (float64, bool) {
+	v, unit := strings.ToLower(strings.TrimSpace(v)), 1.0
+	switch {
+	case strings.HasSuffix(v, "rem"):
+		v, unit = strings.TrimSuffix(v, "rem"), 12
+	case strings.HasSuffix(v, "em"):
+		v, unit = strings.TrimSuffix(v, "em"), h.size(r)
+	}
+	pt, ok := parseLength(v)
+	return pt * unit, ok
+}
+
+// lineSpacing converts a line-height to a multiple of single spacing, in
+// steps of 0.05. Single spacing is a line-height of 1.15, which is what
+// WriteHTML writes; near to it is single.
+func (h *htmlReader) lineSpacing(v string, r *Run) float64 {
+	v = strings.ToLower(strings.TrimSpace(v))
+	var height float64
+	if f, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSuffix(v, "%"), "em"), 64); err == nil {
+		height = f
+		if strings.HasSuffix(v, "%") {
+			height /= 100
+		}
+	} else if pt, ok := parseLength(v); ok {
+		height = pt / h.size(r)
+	}
+	spacing := math.Round(height/1.15*20) / 20
+	if spacing < 0.5 || spacing > 0.89 && spacing < 1.11 {
+		return 0
+	}
+	return math.Min(spacing, 3)
+}
+
+// applyCSS changes a run style with CSS. parent is the style around it,
+// heading tells that it is the text of a heading.
+func (h *htmlReader) applyCSS(r, parent *Run, css map[string]string, heading bool) {
 	if v, ok := css["font-weight"]; ok {
 		n, err := strconv.Atoi(v)
 		r.Bold = v == "bold" || v == "bolder" || err == nil && n >= 600
@@ -220,37 +395,118 @@ func applyCSS(r *Run, css map[string]string) {
 	if v, ok := css["font-style"]; ok {
 		r.Italic = v == "italic" || v == "oblique"
 	}
+	// A line under or through text stays in what is inside it.
 	for _, k := range []string{"text-decoration", "text-decoration-line"} {
 		if v, ok := css[k]; ok {
-			r.Underline = strings.Contains(v, "underline")
-			r.Strike = strings.Contains(v, "line-through")
+			r.Underline = strings.Contains(v, "underline") || parent.Underline
+			r.Strike = strings.Contains(v, "line-through") || parent.Strike
 		}
 	}
 	if v, ok := css["color"]; ok {
-		r.Color = parseCSSColor(v)
+		if c := parseCSSColor(v); c != nil || !h.paste {
+			r.Color = c
+		}
 	}
 	for _, k := range []string{"background-color", "background"} {
-		if v, ok := css[k]; ok {
-			r.Highlight = parseCSSColor(v)
+		// No colour shows the background of what is around it.
+		if c := parseCSSColor(css[k]); c != nil {
+			if h.paste && *c == (Color{0xFF, 0xFF, 0xFF}) {
+				c = nil // the page is white
+			}
+			r.Highlight = c
 		}
 	}
-	if v, ok := css["font-family"]; ok {
-		fam := strings.Trim(strings.TrimSpace(strings.Split(v, ",")[0]), `'"`)
-		if fam == "monospace" {
-			fam = CodeFont
-		}
-		if fam != "" && fam != "inherit" && fam != "sans-serif" && fam != "serif" {
-			r.Font = fam
+	if fam := h.fontFamily(css["font-family"]); fam != "" {
+		r.Font = fam
+	}
+	raised := false
+	switch css["vertical-align"] {
+	case "super":
+		r.Super, r.Sub, raised = true, false, true
+	case "sub":
+		r.Super, r.Sub, raised = false, true, true
+	}
+	// A heading has the size of its level, raised text is small already.
+	if v, ok := css["font-size"]; ok && !(h.paste && (heading || raised)) {
+		if pt, ok := h.fontSize(v, r); ok {
+			r.Size = roundSize(pt)
 		}
 	}
-	if v, ok := css["font-size"]; ok {
-		if pt, ok := parseLength(v); ok && !strings.HasSuffix(v, "%") && !strings.HasSuffix(v, "em") {
-			r.Size = math.Round(pt*2) / 2
+}
+
+func roundSize(pt float64) float64 { return math.Round(pt*2) / 2 }
+
+// size is the font size of a style, for sizes that are relative to it.
+func (h *htmlReader) size(r *Run) float64 {
+	switch {
+	case r.Size > 0:
+		return r.Size
+	case h.opt.Size > 0:
+		return h.opt.Size
+	}
+	return DefaultSize
+}
+
+// fontSizes are the sizes of the keywords of CSS, with medium as the 16px
+// of browsers.
+var fontSizes = map[string]float64{"xx-small": 6.75, "x-small": 7.5, "small": 10, "medium": 12, "large": 13.5,
+	"x-large": 18, "xx-large": 24, "xxx-large": 36}
+
+// fontSize reads a font-size in points. Sizes that are relative to the
+// text around them (em, percentages, keywords) only count in pasted HTML:
+// LibreOffice Writer does not read them from a file.
+func (h *htmlReader) fontSize(v string, r *Run) (float64, bool) {
+	v = strings.ToLower(v)
+	if h.paste {
+		rel := func(suffix string, unit float64) (float64, bool) {
+			f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(v, suffix)), 64)
+			return f * unit, err == nil && f > 0
+		}
+		switch {
+		case strings.HasSuffix(v, "rem"):
+			return rel("rem", 12)
+		case strings.HasSuffix(v, "em"):
+			return rel("em", h.size(r))
+		case strings.HasSuffix(v, "%"):
+			return rel("%", h.size(r)/100)
+		case v == "smaller":
+			return h.size(r) / 1.2, true
+		case v == "larger":
+			return h.size(r) * 1.2, true
+		}
+		if pt, ok := fontSizes[v]; ok {
+			return pt, true
 		}
 	}
-	if v, ok := css["vertical-align"]; ok {
-		r.Super, r.Sub = v == "super", v == "sub"
+	pt, ok := parseLength(v)
+	return pt, ok && pt > 0
+}
+
+// fontFamily picks the font of a font-family list: the first one, or with
+// PasteOptions.FontName the first one that is installed. It returns "" to
+// keep the font.
+func (h *htmlReader) fontFamily(list string) string {
+	for _, fam := range strings.Split(list, ",") {
+		fam = strings.Trim(strings.TrimSpace(fam), `'"`)
+		switch strings.ToLower(fam) {
+		case "monospace", "ui-monospace":
+			return CodeFont
+		case "serif", "ui-serif":
+			if h.opt.FontName != nil {
+				return h.opt.FontName("Times New Roman")
+			}
+			return ""
+		case "", "inherit", "initial", "unset", "sans-serif":
+			return ""
+		}
+		if h.opt.FontName == nil {
+			return fam
+		}
+		if name := h.opt.FontName(fam); name != "" {
+			return name
+		}
 	}
+	return ""
 }
 
 func alignOf(n *xhtml.Node, css map[string]string, def Align) Align {
@@ -305,19 +561,34 @@ func (h *htmlReader) node(n *xhtml.Node, ctx htmlCtx) {
 		return
 	}
 	css := styleProps(attr(n, "style"))
-	if css["display"] == "none" {
+	if css["display"] == "none" || css["visibility"] == "hidden" {
 		return
 	}
 	inner := ctx
-	applyCSS(&inner.run, css)
+	h.style(n, css, &inner)
 	switch n.DataAtom {
-	case atom.Script, atom.Style, atom.Head, atom.Title, atom.Noscript, atom.Template, atom.Button, atom.Select, atom.Input, atom.Textarea, atom.Svg:
+	case atom.Script, atom.Style, atom.Head, atom.Title, atom.Noscript, atom.Template, atom.Button, atom.Select, atom.Textarea, atom.Svg:
 		return
+	case atom.Input:
+		// The box of a task list, as Markdown has them.
+		if strings.EqualFold(attr(n, "type"), "checkbox") {
+			box := "☐ "
+			for _, a := range n.Attr {
+				if strings.EqualFold(a.Key, "checked") {
+					box = "☑ "
+				}
+			}
+			h.text(box, ctx)
+		}
 	case atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6:
 		h.flush()
 		inner.heading = int(n.Data[1] - '0')
 		inner.align = alignOf(n, css, ctx.align)
 		inner.run.Bold = false
+		if h.paste {
+			inner.run.Size = 0 // the size of its level, which makes it a heading
+		}
+		h.paraStyle(css, &inner)
 		h.block(n, inner)
 		h.flush()
 	case atom.P, atom.Div, atom.Section, atom.Article, atom.Header, atom.Footer, atom.Main, atom.Nav, atom.Aside,
@@ -328,9 +599,17 @@ func (h *htmlReader) node(n *xhtml.Node, ctx htmlCtx) {
 			inner.align = AlignCenter
 		}
 		inner.indent = marginLeft(css, ctx)
+		if n.DataAtom == atom.Dd && inner.indent == ctx.indent {
+			inner.indent += listStep / 2
+		}
+		inner.before, inner.after = h.margins(n, css, &inner.run)
+		h.paraStyle(css, &inner)
 		h.block(n, inner)
 		h.flush()
 	case atom.Br:
+		if attr(n, "class") == "Apple-interchange-newline" {
+			return // Chrome's mark for a selection that ends with a line
+		}
 		p := h.para(ctx)
 		r := ctx.run
 		r.Text = "\n"
@@ -342,40 +621,16 @@ func (h *htmlReader) node(n *xhtml.Node, ctx htmlCtx) {
 		h.flush()
 		inner.quote = true
 		inner.indent = marginLeft(css, ctx)
+		if ctx.quote && inner.indent == ctx.indent { // a quote in a quote
+			inner.indent = math.Max(ctx.indent, listStep/2) + listStep/2
+		}
+		inner.before, inner.after = 0, paraSpace
+		h.paraStyle(css, &inner)
 		h.block(n, inner)
 		h.flush()
 	case atom.Pre:
 		h.flush()
-		inner.pre = true
-		// The text of a <pre> keeps its line breaks: one paragraph per line.
-		var b strings.Builder
-		var collect func(*xhtml.Node)
-		collect = func(x *xhtml.Node) {
-			if x.Type == xhtml.TextNode {
-				b.WriteString(x.Data)
-			} else if x.DataAtom == atom.Br {
-				b.WriteString("\n")
-			}
-			for c := x.FirstChild; c != nil; c = c.NextSibling {
-				collect(c)
-			}
-		}
-		collect(n)
-		text := strings.TrimSuffix(strings.TrimPrefix(b.String(), "\n"), "\n")
-		lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-		for i, line := range lines {
-			p := &Paragraph{Code: true, Quote: ctx.quote}
-			if ctx.inList {
-				p.LeftIndent = listStep * float64(ctx.level+1)
-			}
-			if i == len(lines)-1 {
-				p.SpaceAfter = paraSpace
-			}
-			if line != "" {
-				p.Runs = []Run{{Text: line}}
-			}
-			h.add(ctx.out, p)
-		}
+		h.preformatted(n, ctx, inner.run)
 	case atom.Ul, atom.Ol, atom.Menu:
 		h.flush()
 		l := &List{Ordered: n.DataAtom == atom.Ol}
@@ -410,16 +665,7 @@ func (h *htmlReader) node(n *xhtml.Node, ctx htmlCtx) {
 		inner.inList, inner.list = true, l
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			if c.Type == xhtml.ElementNode && c.DataAtom == atom.Li {
-				h.flush()
-				h.first = true
-				h.itemStart = atoiDefault(attr(c, "value"), 0)
-				ic := inner
-				applyCSS(&ic.run, styleProps(attr(c, "style")))
-				h.block(c, ic)
-				if h.first { // an empty item
-					h.para(ic)
-				}
-				h.flush()
+				h.item(c, inner)
 			} else {
 				h.node(c, inner)
 			}
@@ -438,67 +684,57 @@ func (h *htmlReader) node(n *xhtml.Node, ctx htmlCtx) {
 				}
 			}
 		}
+	case atom.Li:
+		// An item without its list, which is how Firefox copies a part of
+		// a list: a bullet.
+		ic := ctx
+		ic.inList, ic.list, ic.level = true, &List{}, 0
+		if ctx.inList {
+			ic.level = ctx.level + 1
+		}
+		h.item(n, ic)
 	case atom.Table:
 		h.flush()
-		h.table(n, ctx)
+		inner.run.Highlight = ctx.run.Highlight // the colour of a cell is not that of its text
+		h.table(n, inner)
 	case atom.Img:
 		if img := h.image(attr(n, "src")); img != nil {
 			img.Alt = attr(n, "alt")
-			if w, ok := parseLength(attr(n, "width")); ok && w > 0 {
-				ratio := img.Height / img.Width
-				img.Width, img.Height = w*0.75, w*0.75*ratio
-			}
-			if v, ok := css["width"]; ok {
-				if w, ok := parseLength(v); ok && w > 0 && !strings.HasSuffix(v, "%") {
-					ratio := img.Height / img.Width
-					img.Width, img.Height = w, w*ratio
+			// The size: a width, a height or both, in pixels as attributes.
+			var size [2]float64
+			for i, k := range []string{"width", "height"} {
+				if v, ok := parseLength(attr(n, k)); ok && v > 0 {
+					size[i] = v * 0.75
 				}
+				if v, ok := parseLength(css[k]); ok && v > 0 {
+					size[i] = v
+				}
+			}
+			ratio := img.Height / img.Width
+			switch {
+			case size[0] > 0 && size[1] > 0:
+				img.Width, img.Height = size[0], size[1]
+			case size[0] > 0:
+				img.Width, img.Height = size[0], size[0]*ratio
+			case size[1] > 0:
+				img.Width, img.Height = size[1]/ratio, size[1]
+			}
+			if m := h.opt.MaxWidth; m > 0 && img.Width > m {
+				img.Height, img.Width = img.Height*m/img.Width, m
 			}
 			p := h.para(ctx)
 			p.Runs = append(p.Runs, Run{Image: img, Link: ctx.run.Link})
 		} else if alt := attr(n, "alt"); alt != "" {
 			h.text(alt, ctx)
 		}
-	case atom.B, atom.Strong:
-		inner.run.Bold = true
-		h.block(n, inner)
-	case atom.I, atom.Em, atom.Cite, atom.Var, atom.Dfn:
-		inner.run.Italic = true
-		h.block(n, inner)
-	case atom.U, atom.Ins:
-		inner.run.Underline = true
-		h.block(n, inner)
-	case atom.S, atom.Del, atom.Strike:
-		inner.run.Strike = true
-		h.block(n, inner)
-	case atom.Sub:
-		inner.run.Sub, inner.run.Super = true, false
-		h.block(n, inner)
-	case atom.Sup:
-		inner.run.Super, inner.run.Sub = true, false
-		h.block(n, inner)
 	case atom.Code, atom.Kbd, atom.Tt, atom.Samp:
 		if !ctx.pre {
 			inner.run.Font, inner.run.Size, inner.run.Highlight = CodeFont, CodeSize, &codeBackground
 		}
 		h.block(n, inner)
-	case atom.Mark:
-		inner.run.Highlight = &Color{0xFF, 0xFF, 0x00}
-		h.block(n, inner)
 	case atom.A:
 		if href := attr(n, "href"); href != "" && !strings.HasPrefix(strings.ToLower(href), "javascript:") {
-			inner.run.Link = href
-		}
-		h.block(n, inner)
-	case atom.Font:
-		if c := parseCSSColor(attr(n, "color")); c != nil {
-			inner.run.Color = c
-		}
-		if f := attr(n, "face"); f != "" {
-			inner.run.Font = strings.TrimSpace(strings.Split(f, ",")[0])
-		}
-		if s := atoiDefault(attr(n, "size"), 0); s >= 1 && s <= 7 {
-			inner.run.Size = []float64{0, 7.5, 10, 12, 13.5, 18, 24, 36}[s]
+			inner.run.Link = h.link(href)
 		}
 		h.block(n, inner)
 	default:
@@ -506,19 +742,157 @@ func (h *htmlReader) node(n *xhtml.Node, ctx htmlCtx) {
 	}
 }
 
+// item reads a list item; ctx is that of its list.
+func (h *htmlReader) item(n *xhtml.Node, ctx htmlCtx) {
+	h.flush()
+	h.first = true
+	h.itemStart = atoiDefault(attr(n, "value"), 0)
+	css := styleProps(attr(n, "style"))
+	h.style(n, css, &ctx)
+	h.paraStyle(css, &ctx)
+	ctx.align = alignOf(n, css, ctx.align)
+	h.block(n, ctx)
+	if h.first { // an empty item
+		h.para(ctx)
+	}
+	h.flush()
+}
+
+// preformatted reads a <pre>, which keeps its line breaks: one paragraph
+// per line. In pasted HTML the text keeps its colours, which is how web
+// pages highlight code; style is that of the <pre> itself.
+func (h *htmlReader) preformatted(n *xhtml.Node, ctx htmlCtx, style Run) {
+	if h.paste {
+		style.Font, style.Size, style.Super, style.Sub = "", 0, false, false
+		if style.Highlight != nil && luminance(*style.Highlight) > 0.5 {
+			style.Highlight = nil // a light background: that of code here
+		}
+	} else {
+		style = Run{}
+	}
+	var runs []Run
+	var collect func(*xhtml.Node, Run)
+	collect = func(x *xhtml.Node, style Run) {
+		switch {
+		case x.Type == xhtml.TextNode:
+			style.Text = x.Data
+			runs = append(runs, style)
+		case x.Type == xhtml.ElementNode && x.DataAtom == atom.Br:
+			style.Text = "\n"
+			runs = append(runs, style)
+		case x.Type == xhtml.ElementNode && h.paste:
+			css := styleProps(attr(x, "style"))
+			if css["display"] == "none" {
+				return
+			}
+			c := htmlCtx{run: style}
+			h.style(x, css, &c)
+			if x.DataAtom == atom.Code && c.run.Highlight != nil && luminance(*c.run.Highlight) > 0.5 {
+				c.run.Highlight = style.Highlight
+			}
+			style = c.run
+			style.Font, style.Size = "", 0
+			if href := attr(x, "href"); x.DataAtom == atom.A && href != "" {
+				style.Link = h.link(href)
+			}
+		}
+		for c := x.FirstChild; c != nil; c = c.NextSibling {
+			collect(c, style)
+		}
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		collect(c, style)
+	}
+	lines := [][]Run{nil}
+	for _, r := range runs {
+		for i, part := range strings.Split(strings.ReplaceAll(r.Text, "\r\n", "\n"), "\n") {
+			if i > 0 {
+				lines = append(lines, nil)
+			}
+			if part != "" {
+				r.Text = part
+				lines[len(lines)-1] = append(lines[len(lines)-1], r)
+			}
+		}
+	}
+	// The line ends after <pre> and before </pre> are no lines.
+	if len(lines) > 1 && len(lines[0]) == 0 {
+		lines = lines[1:]
+	}
+	if k := len(lines); k > 1 && len(lines[k-1]) == 0 {
+		lines = lines[:k-1]
+	}
+	for i, line := range lines {
+		p := &Paragraph{Code: true, Quote: ctx.quote, Runs: line}
+		if ctx.inList {
+			p.LeftIndent = listStep * float64(ctx.level+1)
+		}
+		if i == len(lines)-1 {
+			p.SpaceAfter = paraSpace
+		}
+		h.add(ctx.out, p)
+	}
+}
+
+// margins are the space before and after the paragraphs of a block. In a
+// file all paragraphs get the same space after them. Pasted HTML has what
+// its margins say, where a <div> has none of its own: editors and mail
+// programs make lines of them.
+func (h *htmlReader) margins(n *xhtml.Node, css map[string]string, r *Run) (before, after float64) {
+	if !h.paste {
+		return 0, paraSpace
+	}
+	if n.DataAtom == atom.P {
+		after = paraSpace
+	}
+	top, bottom := css["margin-top"], css["margin-bottom"]
+	if m := strings.Fields(css["margin"]); len(m) > 0 {
+		if top == "" {
+			top = m[0]
+		}
+		if bottom == "" && len(m) > 2 {
+			bottom = m[2]
+		} else if bottom == "" {
+			bottom = m[0]
+		}
+	}
+	space := func(v string, def float64) float64 {
+		if pt, ok := h.length(v, r); ok {
+			return roundSize(math.Max(0, math.Min(pt, 24)))
+		}
+		return def
+	}
+	return space(top, 0), space(bottom, after)
+}
+
 func (h *htmlReader) text(s string, ctx htmlCtx) {
-	if !ctx.pre {
+	keep := ctx.pre || ctx.keep
+	if keep {
+		s = strings.ReplaceAll(s, "\r\n", "\n")
+		if h.cur == nil && strings.TrimSpace(s) == "" && strings.Contains(s, "\n") {
+			return // the line ends between blocks
+		}
+	} else {
 		s = collapseSpaces(s)
 		if strings.TrimSpace(s) == "" && h.cur == nil {
 			return // white space between blocks
 		}
 	}
+	switch ctx.caps {
+	case "uppercase":
+		s = strings.ToUpper(s)
+	case "lowercase":
+		s = strings.ToLower(s)
+	}
 	p := h.para(ctx)
+	h.curKeep = h.curKeep || keep
 	r := ctx.run
 	r.Text = s
-	// No double spaces across runs.
-	if n := len(p.Runs); n > 0 && strings.HasSuffix(p.Runs[n-1].Text, " ") && strings.HasPrefix(r.Text, " ") {
-		r.Text = r.Text[1:]
+	// No double spaces across runs, and none at the start of a line.
+	if n := len(p.Runs); n > 0 && !keep && strings.HasPrefix(r.Text, " ") {
+		if prev := p.Runs[n-1].Text; strings.HasSuffix(prev, " ") || strings.HasSuffix(prev, "\n") {
+			r.Text = r.Text[1:]
+		}
 	}
 	if r.Text != "" {
 		p.Runs = append(p.Runs, r)
@@ -551,8 +925,27 @@ func (h *htmlReader) table(n *xhtml.Node, ctx htmlCtx) {
 		}
 	}
 	collect(n, false)
+	// The caption is a centred paragraph above the table.
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == xhtml.ElementNode && c.DataAtom == atom.Caption {
+			cc := ctx
+			cc.align = AlignCenter
+			h.block(c, cc)
+			h.flush()
+		}
+	}
+	// A cell over more rows is an empty cell in the rows below it: covered
+	// counts those rows, per column.
+	var covered []int
 	for ri, tr := range rows {
 		var row Row
+		col := 0
+		skip := func() {
+			for ; col < len(covered) && covered[col] > 0; col++ {
+				covered[col]--
+				row.Cells = append(row.Cells, Cell{Blocks: []Block{&Paragraph{}}})
+			}
+		}
 		allTh := true
 		for c := tr.FirstChild; c != nil; c = c.NextSibling {
 			if c.Type != xhtml.ElementNode || (c.DataAtom != atom.Td && c.DataAtom != atom.Th) {
@@ -561,12 +954,23 @@ func (h *htmlReader) table(n *xhtml.Node, ctx htmlCtx) {
 			if c.DataAtom == atom.Td {
 				allTh = false
 			}
+			skip()
 			var blocks []Block
 			def := AlignLeft
 			if c.DataAtom == atom.Th {
 				def = AlignCenter // as browsers show a header cell
 			}
-			cctx := htmlCtx{out: &blocks, run: ctx.run, align: alignOf(c, styleProps(attr(c, "style")), def)}
+			css := styleProps(attr(c, "style"))
+			cctx := htmlCtx{out: &blocks, run: ctx.run, keep: ctx.keep, caps: ctx.caps, align: alignOf(c, css, def)}
+			if css["display"] == "none" {
+				continue
+			}
+			if c.DataAtom == atom.Th && ri > 0 {
+				cctx.run.Bold = true // a header cell outside the header row
+			}
+			h.style(c, css, &cctx)
+			h.paraStyle(css, &cctx)
+			cctx.run.Highlight = ctx.run.Highlight // the colour of a cell is not that of its text
 			h.block(c, cctx)
 			h.flush()
 			for _, b := range blocks {
@@ -577,8 +981,17 @@ func (h *htmlReader) table(n *xhtml.Node, ctx htmlCtx) {
 			if len(blocks) == 0 {
 				blocks = []Block{&Paragraph{}}
 			}
-			row.Cells = append(row.Cells, Cell{Blocks: blocks, Span: atoiDefault(attr(c, "colspan"), 1)})
+			span := max(1, atoiDefault(attr(c, "colspan"), 1))
+			row.Cells = append(row.Cells, Cell{Blocks: blocks, Span: span})
+			for k := col; k < col+span; k++ {
+				for len(covered) <= k {
+					covered = append(covered, 0)
+				}
+				covered[k] = max(0, atoiDefault(attr(c, "rowspan"), 1)-1)
+			}
+			col += span
 		}
+		skip()
 		if ri == 0 && allTh && len(row.Cells) > 0 {
 			header = true
 		}
@@ -588,10 +1001,94 @@ func (h *htmlReader) table(n *xhtml.Node, ctx htmlCtx) {
 		return
 	}
 	t.Header = header
+	if h.paste && ctx.out == nil {
+		t.ColWidths = h.columnWidths(t)
+	}
 	h.add(ctx.out, t)
 }
 
+// columnWidths shares the width of the page over the columns of a pasted
+// table by what is in them, as a browser does: every column as wide as
+// its longest line when that fits, and else at least its longest word.
+// The widths of the text are estimates.
+func (h *htmlReader) columnWidths(t *Table) []float64 {
+	const padding, narrow = 16.0, 24.0
+	width := func(p *Paragraph, bold bool) (line, word float64) {
+		indent := p.LeftIndent
+		if p.List != nil {
+			indent = listStep * float64(p.List.Level+1)
+		}
+		at := indent
+		for _, r := range p.Runs {
+			if r.Image != nil {
+				at += r.Image.Width
+				line, word = math.Max(line, at), math.Max(word, indent+r.Image.Width)
+				continue
+			}
+			char := 0.6 * h.size(&r)
+			if r.Bold || bold {
+				char *= 1.1
+			}
+			for i, l := range strings.Split(r.Text, "\n") {
+				if i > 0 {
+					at = indent
+				}
+				at += char * float64(utf8.RuneCountInString(l))
+				line = math.Max(line, at)
+				for _, w := range strings.Fields(l) {
+					word = math.Max(word, indent+char*float64(utf8.RuneCountInString(w)))
+				}
+			}
+		}
+		return line, word
+	}
+	cols := t.Columns()
+	lines, words := make([]float64, cols), make([]float64, cols)
+	for ri, row := range t.Rows {
+		col := 0
+		for _, c := range row.Cells {
+			if c.Span <= 1 && col < cols {
+				var paras []*Paragraph
+				flattenParagraphs(c.Blocks, &paras)
+				for _, p := range paras {
+					line, word := width(p, ri == 0 && t.Header)
+					lines[col] = math.Max(lines[col], line)
+					words[col] = math.Max(words[col], word)
+				}
+			}
+			col += max(1, c.Span)
+		}
+	}
+	page := h.opt.MaxWidth
+	if page <= 0 {
+		page = 468
+	}
+	var allLines, allWords float64
+	for i := range lines {
+		lines[i] = math.Max(lines[i]+padding, narrow)
+		words[i] = math.Min(math.Max(words[i]+padding, narrow), lines[i])
+		allLines += lines[i]
+		allWords += words[i]
+	}
+	widths := make([]float64, cols)
+	for i := range widths {
+		switch {
+		case allLines <= page:
+			widths[i] = lines[i]
+		case allWords >= page:
+			widths[i] = words[i] * page / allWords
+		default: // the room that is left goes to the columns that wrap
+			widths[i] = words[i] + (lines[i]-words[i])*(page-allWords)/(allLines-allWords)
+		}
+		widths[i] = math.Round(widths[i]*2) / 2
+	}
+	return widths
+}
+
 func (h *htmlReader) image(src string) *Image {
+	if h.paste {
+		return h.pastedImage(src)
+	}
 	m := &mdReader{base: h.base}
 	return m.image(src)
 }
