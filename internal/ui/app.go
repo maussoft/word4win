@@ -288,6 +288,14 @@ func (a *App) events(opts Options) {
 			a.re.Hwnd().SetFocus()
 		}
 	})
+	// Draw everything again when the window comes to the front: over
+	// remote desktop it can come back empty, after a dialog or the print
+	// preview or from another program.
+	on.WmActivate(func(p ui.WmActivate) {
+		if p.Event() != co.WA_INACTIVE && !p.IsMinimized() {
+			a.redraw()
+		}
+	})
 	on.WmClose(func() {
 		if !a.confirmSave() {
 			return
@@ -667,7 +675,12 @@ func (a *App) applyTheme() {
 	if a.find.dlg != 0 {
 		themeDialog(a.find.dlg)
 	}
-	procRedrawWindow.Call(uintptr(a.wnd.Hwnd()), 0, 0, 0x0001|0x0004|0x0080|0x0400)
+	a.redraw()
+}
+
+// redraw draws the window again, with the toolbars and the editor in it.
+func (a *App) redraw() {
+	procRedrawWindow.Call(uintptr(a.wnd.Hwnd()), 0, 0, 0x0001|0x0004|0x0080|0x0400) // RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME
 }
 
 // name is the file name for the title bar and the messages.

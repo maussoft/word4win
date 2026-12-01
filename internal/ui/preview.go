@@ -87,6 +87,7 @@ func (a *App) preview() {
 	p.events()
 	p.wnd.ShowModal()
 	a.re.Hwnd().SetFocus()
+	a.redraw() // the preview covered the window
 }
 
 func (p *preview) relayout() {
