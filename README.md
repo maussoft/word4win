@@ -119,7 +119,7 @@ which RichEdit lays out.
 ## Install
 
 Download `word4win-<version>-amd64.msi` from the
-[releases](https://github.com/mevdschee/word4win/releases) and run it. It
+[releases](https://github.com/maussoft/word4win/releases) and run it. It
 installs `word4win.exe` in `%LOCALAPPDATA%\Programs\word4win` and adds a
 "word4win" shortcut to the Start menu. It installs for the current user only,
 so it does not need admin rights. Newer versions replace older ones. The

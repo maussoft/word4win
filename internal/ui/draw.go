@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/mevdschee/word4win/internal/icons"
+	"github.com/maussoft/word4win/internal/icons"
 	"github.com/rodrigocfd/windigo/win"
 )
 

@@ -3,9 +3,9 @@ package main
 import (
 	"strings"
 
-	"github.com/mevdschee/word4win/internal/doc"
-	"github.com/mevdschee/word4win/internal/layout"
-	"github.com/mevdschee/word4win/internal/pdf"
+	"github.com/maussoft/word4win/internal/doc"
+	"github.com/maussoft/word4win/internal/layout"
+	"github.com/maussoft/word4win/internal/pdf"
 )
 
 func writePDF(d *doc.Document, scale int, paper string) ([]byte, error) {

@@ -1,4 +1,4 @@
-module github.com/mevdschee/word4win
+module github.com/maussoft/word4win
 
 go 1.27.3
 

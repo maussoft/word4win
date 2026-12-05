@@ -13,8 +13,8 @@ import (
 	"unicode"
 	"unsafe"
 
-	"github.com/mevdschee/word4win/internal/config"
-	"github.com/mevdschee/word4win/internal/doc"
+	"github.com/maussoft/word4win/internal/config"
+	"github.com/maussoft/word4win/internal/doc"
 	"github.com/rodrigocfd/windigo/co"
 	"github.com/rodrigocfd/windigo/ui"
 	"github.com/rodrigocfd/windigo/win"
@@ -23,8 +23,8 @@ import (
 
 const (
 	appName  = "word4win"
-	repoURL  = "https://github.com/mevdschee/word4win"
-	author   = "Maurits van der Schee"
+	repoURL  = "https://github.com/maussoft/word4win"
+	author   = "Maussoft B.V."
 	untitled = "Document"
 	iconId   = 1 // RT_GROUP_ICON "#1" in winres/winres.json
 

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/mevdschee/word4win/internal/doc"
-	"github.com/mevdschee/word4win/internal/layout"
+	"github.com/maussoft/word4win/internal/doc"
+	"github.com/maussoft/word4win/internal/layout"
 	"github.com/rodrigocfd/windigo/co"
 	"github.com/rodrigocfd/windigo/ui"
 	"github.com/rodrigocfd/windigo/win"

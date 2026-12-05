@@ -23,7 +23,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/mevdschee/word4win/internal/doc"
+	"github.com/maussoft/word4win/internal/doc"
 	"github.com/rodrigocfd/windigo/co"
 	"github.com/rodrigocfd/windigo/win"
 )

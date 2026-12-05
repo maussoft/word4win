@@ -15,8 +15,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/mevdschee/word4win/internal/doc"
-	"github.com/mevdschee/word4win/internal/update"
+	"github.com/maussoft/word4win/internal/doc"
+	"github.com/maussoft/word4win/internal/update"
 	"github.com/rodrigocfd/windigo/co"
 	"github.com/rodrigocfd/windigo/ui"
 	"github.com/rodrigocfd/windigo/win"
@@ -580,7 +580,7 @@ func showAbout(a *App) {
 	title := text(appName, 20, 34)
 	text(ver, 58, 20)
 	text("A WordPad for Windows that supports Markdown.", 86, 20)
-	text(fmt.Sprintf("© %d %s", max(time.Now().Year(), 2026), author), 114, 20)
+	text(fmt.Sprintf("© %d %s (author: Maurits van der Schee)", max(time.Now().Year(), 2026), author), 114, 20)
 	text("Released under the MIT License.", 136, 20)
 
 	wnd.On().WmCommandAccelMenu(uint16(co.ID_OK), func() { closeModal(wnd) })
@@ -590,7 +590,7 @@ func showAbout(a *App) {
 	titleFont := uiFont(100, 600)
 	iconSize := ui.DpiX(72)
 	hInst, _ := a.wnd.Hwnd().HInstance()
-	icon, _, _ := procLoadImageW.Call(uintptr(hInst), iconId, 1, uintptr(iconSize), uintptr(iconSize), 0)
+	icon := loadIconScaledDown(uintptr(hInst), iconId, iconSize)
 
 	wnd.On().WmCreate(func(_ ui.WmCreate) int {
 		for _, c := range wnd.Hwnd().EnumChildWindows() {

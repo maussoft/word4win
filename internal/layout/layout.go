@@ -8,8 +8,8 @@ import (
 	"math"
 	"unicode"
 
-	"github.com/mevdschee/word4win/internal/doc"
-	"github.com/mevdschee/word4win/internal/fonts"
+	"github.com/maussoft/word4win/internal/doc"
+	"github.com/maussoft/word4win/internal/fonts"
 )
 
 // Settings are the page and the scale.

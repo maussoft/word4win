@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mevdschee/word4win/internal/doc"
-	"github.com/mevdschee/word4win/internal/fonts"
-	"github.com/mevdschee/word4win/internal/layout"
+	"github.com/maussoft/word4win/internal/doc"
+	"github.com/maussoft/word4win/internal/fonts"
+	"github.com/maussoft/word4win/internal/layout"
 )
 
 func settings(scale float64) layout.Settings {

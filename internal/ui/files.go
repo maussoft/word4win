@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mevdschee/word4win/internal/doc"
-	"github.com/mevdschee/word4win/internal/layout"
-	"github.com/mevdschee/word4win/internal/pdf"
+	"github.com/maussoft/word4win/internal/doc"
+	"github.com/maussoft/word4win/internal/layout"
+	"github.com/maussoft/word4win/internal/pdf"
 	"github.com/rodrigocfd/windigo/co"
 	"github.com/rodrigocfd/windigo/win"
 	"github.com/rodrigocfd/windigo/x/cosh"

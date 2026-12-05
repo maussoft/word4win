@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/go-pdf/fpdf"
-	"github.com/mevdschee/word4win/internal/fonts"
-	"github.com/mevdschee/word4win/internal/layout"
+	"github.com/maussoft/word4win/internal/fonts"
+	"github.com/maussoft/word4win/internal/layout"
 )
 
 // Write makes a PDF of pages.

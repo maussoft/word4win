@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mevdschee/word4win/internal/doc"
+	"github.com/maussoft/word4win/internal/doc"
 )
 
 func main() {
