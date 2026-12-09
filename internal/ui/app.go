@@ -1325,7 +1325,7 @@ func (a *App) menuBar(index int, at win.POINT) {
 		m.CheckMenuItemByCmd(a.cfg.Ruler, cmdRuler)
 		m.CheckMenuItemByCmd(a.cfg.StatusBar, cmdStatusBar)
 	case 5: // Help
-		items(m, cmdHelp, "&Help topics\tF1", cmdUpdate, "Check for up&dates...", nil, cmdAbout, "&About "+appName)
+		items(m, cmdHelp, "&Help topics\tF1", cmdUpdate, "Check for &updates...", nil, cmdAbout, "&About "+appName)
 	}
 	a.choose(a.popup(m, at), false)
 }
