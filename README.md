@@ -165,6 +165,10 @@ pictures of a web page that you paste: the clipboard has their addresses
 only, so word4win asks whether it may download them. Pictures in files that
 you open are not downloaded.
 
+word4win keeps no log. When you record a problem in bugs4win, word4win sends to
+it what you do and what it does, with pictures of its windows, until you stop the
+recording. What you type in password boxes is left out.
+
 ## Build (on Linux)
 
 Install the tools once:

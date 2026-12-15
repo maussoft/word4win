@@ -9,7 +9,9 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/maussoft/word4win/internal/diag"
 	"github.com/maussoft/word4win/internal/ui"
+	"github.com/maussoft/word4win/internal/update"
 	"github.com/rodrigocfd/windigo/co"
 	wui "github.com/rodrigocfd/windigo/ui"
 	"github.com/rodrigocfd/windigo/win"
@@ -20,9 +22,11 @@ var version = "dev"
 
 func main() {
 	runtime.LockOSThread() // the Win32 GUI is single-threaded
+	diag.Start("word4win", version, update.Verify)
 
 	defer func() {
 		if r := recover(); r != nil {
+			diag.Crash(r, debug.Stack())
 			wui.MsgError(nil, "word4win", "word4win crashed", fmt.Sprintf("%v\n\n%s", r, debug.Stack()))
 			os.Exit(2)
 		}
@@ -32,7 +36,7 @@ func main() {
 	win.CoInitializeEx(co.COINIT_APARTMENTTHREADED | co.COINIT_DISABLE_OLE1DDE)
 	defer win.CoUninitialize()
 
-	os.Exit(ui.Run(version, parseArgs(os.Args[1:])))
+	diag.Exit(ui.Run(version, parseArgs(os.Args[1:])))
 }
 
 // parseArgs reads the command line like WordPad: an optional file, and

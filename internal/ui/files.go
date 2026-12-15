@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/maussoft/word4win/internal/diag"
 	"github.com/maussoft/word4win/internal/doc"
 	"github.com/maussoft/word4win/internal/layout"
 	"github.com/maussoft/word4win/internal/pdf"
@@ -157,10 +158,12 @@ func (a *App) openDialog() {
 
 // open reads a file into the editor.
 func (a *App) open(path string) bool {
+	logged := diag.File("open", path)
 	restore := waitCursor()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		restore()
+		logged(err)
 		a.fileError("open", path, err)
 		return false
 	}
@@ -172,6 +175,7 @@ func (a *App) open(path string) bool {
 		d, _, err := doc.ReadFile(path, data)
 		if err != nil {
 			restore()
+			logged(err)
 			a.fileError("open", path, err)
 			return false
 		}
@@ -182,6 +186,7 @@ func (a *App) open(path string) bool {
 	a.re.SetSelection(0, 0)
 	a.re.SetModified(false)
 	restore()
+	logged(nil)
 	a.path, a.format, a.warned = path, format, false
 	a.cfg.AddRecent(path)
 	a.updateTitle()
@@ -308,9 +313,11 @@ func (a *App) write(path string, f doc.Format) bool {
 	default:
 		return false
 	}
+	logged := diag.File("save", path)
 	if err == nil {
 		err = writeFileAtomic(path, data)
 	}
+	logged(err)
 	if err != nil {
 		a.fileError("save", path, err)
 		return false
@@ -350,6 +357,7 @@ func (a *App) exportPDF() {
 	if !ok {
 		return
 	}
+	logged := diag.File("export", path)
 	restore := waitCursor()
 	pages := layout.Layout(a.model(), a.layoutSettings())
 	data, err := pdf.Write(pages, name)
@@ -357,6 +365,7 @@ func (a *App) exportPDF() {
 		err = writeFileAtomic(path, data)
 	}
 	restore()
+	logged(err)
 	if err != nil {
 		a.fileError("export", path, err)
 		return
