@@ -183,11 +183,16 @@ not committed. `run.sh` and `release.sh` generate it.
     go test ./...
     ./run.sh [file]
 
-`run.sh` builds `word4win.exe` and runs it with Wine.
+`run.sh` builds `word4win.exe` and runs it with Wine. `./run.sh --demo` opens it
+with a document that is made up, for screenshots: the settings are the
+defaults, and nothing is read or saved.
 `WORD4WIN_THEME=dark ./run.sh` shows the dark colours. Wine's RichEdit is
 not the one of Windows: it does not show PNG and JPEG pictures, draws the
 bullets with the wrong character and has no link fields (under Wine links
 are kept as underlined text). Everything else works.
+
+`./screenshot.sh` makes the picture in this readme, with `--demo`
+in Wine and the title bar of Windows 11 drawn around it.
 
 The converters work without Windows too. `word4win-cli` converts between
 the formats on any system:

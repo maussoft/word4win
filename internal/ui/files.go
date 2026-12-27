@@ -197,6 +197,10 @@ func (a *App) open(path string) bool {
 
 // start handles the command line.
 func (a *App) start(opts Options) {
+	if opts.Demo {
+		a.openDemo()
+		return
+	}
 	if opts.Path == "" {
 		return
 	}

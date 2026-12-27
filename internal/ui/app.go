@@ -130,6 +130,7 @@ type App struct {
 	sb      *StatusBar
 	cfg     *config.Settings
 	cfgDir  string
+	demo    bool // a made-up document, and no settings are kept
 	version string
 
 	path   string     // empty for a new document
@@ -150,13 +151,18 @@ type App struct {
 type Options struct {
 	Path  string
 	Print bool
+	Demo  bool // open a document that is made up, and keep no settings
 }
 
 // Run shows the main window and returns the exit code.
 func Run(version string, opts Options) int {
-	a := &App{version: version, textColor: 0x000000, highlight: 0x00FFFF}
-	a.cfgDir, _ = config.Dir()
-	a.cfg = config.Load(a.cfgDir)
+	a := &App{version: version, demo: opts.Demo, textColor: 0x000000, highlight: 0x00FFFF}
+	if a.demo {
+		a.cfg = config.Default()
+	} else {
+		a.cfgDir, _ = config.Dir()
+		a.cfg = config.Load(a.cfgDir)
+	}
 	if a.cfg.Units == "" {
 		a.cfg.Units = "in"
 		if !localeIsUS() {
@@ -649,6 +655,9 @@ func (a *App) showCommand() co.SW {
 }
 
 func (a *App) saveSettings() {
+	if a.demo {
+		return
+	}
 	h := a.wnd.Hwnd()
 	if wp, err := h.GetWindowPlacement(); err == nil {
 		rc := wp.RcNormalPosition

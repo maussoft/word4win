@@ -40,7 +40,8 @@ func main() {
 }
 
 // parseArgs reads the command line like WordPad: an optional file, and
-// "/p" to print it on the default printer.
+// "/p" to print it on the default printer. "--demo" opens a document that is
+// made up, for screenshots of word4win itself.
 func parseArgs(args []string) ui.Options {
 	var opts ui.Options
 	var words []string
@@ -52,5 +53,9 @@ func parseArgs(args []string) ui.Options {
 		words = append(words, arg)
 	}
 	opts.Path = strings.Join(words, " ")
+	switch strings.ToLower(opts.Path) {
+	case "--demo", "/demo":
+		return ui.Options{Demo: true}
+	}
 	return opts
 }
