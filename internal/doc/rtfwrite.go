@@ -20,10 +20,6 @@ var (
 	ruleColor      = Color{0xA0, 0xA0, 0xA0}
 )
 
-// RuleText is the text of a horizontal rule in rich text, which has no
-// rules of its own.
-var RuleText = strings.Repeat("─", 40)
-
 const twip = 20.0 // twips per point
 
 // FieldLinks writes links as HYPERLINK fields. Wine's RichEdit drops the
@@ -47,6 +43,18 @@ type rtfWriter struct {
 	// those of the text that a fragment is pasted in.
 	defFont string
 	defSize float64
+	// The width that a horizontal rule fills: of the page or the cell.
+	width float64
+}
+
+func newRTFWriter(d *Document) *rtfWriter {
+	w := &rtfWriter{width: d.TextWidth}
+	if w.width <= 0 {
+		w.width = DefaultTextWidth
+	}
+	w.font(DefaultFont)
+	w.font("Symbol")
+	return w
 }
 
 func (w *rtfWriter) font(name string) int {
@@ -78,9 +86,7 @@ func (w *rtfWriter) color(c Color) int {
 
 // WriteRTF converts a document to RTF.
 func WriteRTF(d *Document) []byte {
-	w := &rtfWriter{}
-	w.font(DefaultFont)
-	w.font("Symbol")
+	w := newRTFWriter(d)
 	var body bytes.Buffer
 	w.blocks(&body, d.Blocks)
 	return w.document(body.Bytes())
@@ -95,9 +101,7 @@ func WriteRTF(d *Document) []byte {
 // of the text at the caret, for its text that has none ("" and 0 for the
 // defaults); paragraphs are in the default font and size, the Normal style.
 func WriteRTFFragment(d *Document, font string, size float64) []byte {
-	w := &rtfWriter{}
-	w.font(DefaultFont)
-	w.font("Symbol")
+	w := newRTFWriter(d)
 	blocks := d.Blocks
 	var last *Paragraph
 	if n := len(blocks); n > 0 {
@@ -196,7 +200,7 @@ func (w *rtfWriter) paragraph(b *bytes.Buffer, p *Paragraph, number int, depth i
 			left = listStep / 2
 		}
 	case p.Rule:
-		align = AlignCenter
+		align, first = AlignLeft, 0
 	}
 	if p.Heading > 0 && before == 0 && after == 0 {
 		before, after = 12, 3
@@ -241,10 +245,11 @@ func (w *rtfWriter) paragraph(b *bytes.Buffer, p *Paragraph, number int, depth i
 	if p.Heading > 0 {
 		fmt.Fprintf(b, `\outlinelevel%d`, p.Heading-1)
 	}
-	b.WriteString(" ")
-
 	if p.Rule {
-		w.run(b, &Run{Text: RuleText, Color: &ruleColor})
+		// Rich text has no rules, and RichEdit does not draw the borders of
+		// paragraphs. An underlined tab to the right edge looks like one.
+		fmt.Fprintf(b, `\tqr\tx%d `, twips(max(w.width-p.RightIndent, left+listStep)))
+		w.run(b, &Run{Text: "\t", Underline: true, Color: &ruleColor})
 		return
 	}
 	for i := range p.Runs {
@@ -373,9 +378,11 @@ func (w *rtfWriter) table(b *bytes.Buffer, t *Table, depth int) {
 		if i < len(t.ColWidths) && t.ColWidths[i] > 0 {
 			widths[i] = t.ColWidths[i]
 		} else {
-			widths[i] = 468.0 / float64(cols)
+			widths[i] = DefaultTextWidth / float64(cols)
 		}
 	}
+	const cellGap = 5.4 // \trgaph108
+	defer func(width float64) { w.width = width }(w.width)
 	const border = `\clbrdrt\brdrw10\brdrs\clbrdrl\brdrw10\brdrs\clbrdrb\brdrw10\brdrs\clbrdrr\brdrw10\brdrs`
 	rowDef := func(ri int, row Row) {
 		b.WriteString(`\trowd\trgaph108\trleft0`)
@@ -401,7 +408,13 @@ func (w *rtfWriter) table(b *bytes.Buffer, t *Table, depth int) {
 			rowDef(ri, row)
 			b.WriteString("\r\n")
 		}
+		col := 0
 		for ci, c := range row.Cells {
+			w.width = -2 * cellGap
+			for s := 0; s < max(1, c.Span) && col < cols; s++ {
+				w.width += widths[col]
+				col++
+			}
 			blocks := c.Blocks
 			if len(blocks) == 0 {
 				blocks = []Block{&Paragraph{}}

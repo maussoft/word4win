@@ -555,8 +555,11 @@ func (a *App) layout() {
 func editorMargin() int { return int(px(14)) }
 
 // textWidthTwips is the width of the text on the page.
-func (a *App) textWidthTwips() int {
-	return int((a.cfg.PaperWidth - a.cfg.MarginLeft - a.cfg.MarginRight) * 20)
+func (a *App) textWidthTwips() int { return int(a.textWidth() * 20) }
+
+// textWidth is the same in points.
+func (a *App) textWidth() float64 {
+	return a.cfg.PaperWidth - a.cfg.MarginLeft - a.cfg.MarginRight
 }
 
 func (a *App) applyWrap() {

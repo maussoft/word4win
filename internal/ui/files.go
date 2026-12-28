@@ -179,6 +179,7 @@ func (a *App) open(path string) bool {
 			a.fileError("open", path, err)
 			return false
 		}
+		d.TextWidth = a.textWidth()
 		rtf = doc.WriteRTF(d)
 	}
 	a.re.SetRTF(rtf, false)
@@ -311,9 +312,7 @@ func (a *App) write(path string, f doc.Format) bool {
 			}
 		}
 		a.warned = true
-		text := strings.ReplaceAll(a.re.Text(), "\r\n", "\r")
-		text = strings.ReplaceAll(text, "\r", "\r\n")
-		data = []byte(text)
+		data = []byte(strings.ReplaceAll(a.model().PlainText(), "\n", "\r\n"))
 	default:
 		return false
 	}
@@ -407,7 +406,7 @@ func (a *App) insertPicture() {
 		return
 	}
 	// No wider than the text on the page.
-	maxW := a.cfg.PaperWidth - a.cfg.MarginLeft - a.cfg.MarginRight
+	maxW := a.textWidth()
 	if img.Width > maxW {
 		img.Height, img.Width = img.Height*maxW/img.Width, maxW
 	}
@@ -420,7 +419,7 @@ func (a *App) insertTable(rows, cols int) {
 		return
 	}
 	t := &doc.Table{}
-	w := (a.cfg.PaperWidth - a.cfg.MarginLeft - a.cfg.MarginRight) / float64(cols)
+	w := a.textWidth() / float64(cols)
 	for c := 0; c < cols; c++ {
 		t.ColWidths = append(t.ColWidths, w)
 	}
@@ -437,7 +436,10 @@ func (a *App) insertTable(rows, cols int) {
 }
 
 func (a *App) insertRule() {
-	rtf := doc.WriteRTF(&doc.Document{Blocks: []doc.Block{&doc.Paragraph{Rule: true, SpaceAfter: 6}}})
-	a.re.SetRTF(rtf, true)
+	rtf := doc.WriteRTF(&doc.Document{
+		Blocks:    []doc.Block{&doc.Paragraph{Rule: true, SpaceAfter: 6}},
+		TextWidth: a.textWidth(),
+	})
+	a.insertRTF(rtf)
 	a.re.Hwnd().SetFocus()
 }

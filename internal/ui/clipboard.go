@@ -133,22 +133,29 @@ func (a *App) pasteHTML() bool {
 			return fetchPicture(ctx, a.version, address)
 		},
 		FontName: installedFont,
-		MaxWidth: a.cfg.PaperWidth - a.cfg.MarginLeft - a.cfg.MarginRight,
+		MaxWidth: a.textWidth(),
 	})
 	if d == nil {
 		return false
 	}
-	// The text after the caret stays in the paragraph that it was in, so
-	// that paragraph keeps its format. RTF only tells the format of the
-	// paragraphs that end in it, and what is pasted last can leave its own
-	// behind (a bullet after a list).
+	d.TextWidth = a.textWidth()
+	a.insertRTF(doc.WriteRTFFragment(d, font, size))
+	a.re.ScrollCaret()
+	return true
+}
+
+// insertRTF replaces the selection with RTF of paragraphs.
+//
+// The text after the caret stays in the paragraph that it was in, so that
+// paragraph keeps its format. RTF only tells the format of the paragraphs
+// that end in it, and what is inserted last can leave its own behind (a
+// bullet after a list, the tab stop of a horizontal line).
+func (a *App) insertRTF(rtf []byte) {
 	before := a.re.ParaFormat()
-	a.re.SetRTF(doc.WriteRTFFragment(d, font, size), true)
+	a.re.SetRTF(rtf, true)
 	if after := a.re.ParaFormat(); after.Mask == before.Mask && after != before {
 		a.re.SetParaFormat(&before)
 	}
-	a.re.ScrollCaret()
-	return true
 }
 
 // confirmDownload asks whether the pictures of what is pasted may be

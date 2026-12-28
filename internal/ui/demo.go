@@ -20,6 +20,7 @@ func (a *App) openDemo() {
 	if err != nil {
 		return
 	}
+	d.TextWidth = a.textWidth()
 	a.re.SetRTF(doc.WriteRTF(d), false)
 	a.re.send(emEmptyUndoBuffer, 0, 0)
 	a.re.SetSelection(0, 0)

@@ -14,6 +14,9 @@ import (
 // Document is a list of blocks.
 type Document struct {
 	Blocks []Block
+	// TextWidth is the width of the text on the page in points, for the
+	// horizontal rules in rich text; 0 is DefaultTextWidth.
+	TextWidth float64
 }
 
 // Block is a *Paragraph or a *Table.
@@ -117,6 +120,9 @@ const (
 	DefaultSize = 11.0
 	CodeFont    = "Consolas"
 	CodeSize    = 10.0
+
+	// The text width of a Letter page with 1" margins.
+	DefaultTextWidth = 468.0
 )
 
 // HeadingSize is the font size of a heading level. The sizes differ from

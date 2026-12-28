@@ -165,3 +165,43 @@ func TestHTMLStyles(t *testing.T) {
 		t.Errorf("list %+v", l)
 	}
 }
+
+func TestRTFRule(t *testing.T) {
+	d := &Document{TextWidth: 400, Blocks: []Block{
+		&Paragraph{Rule: true},
+		&Table{ColWidths: []float64{100, 200}, Rows: []Row{{Cells: []Cell{
+			{Blocks: []Block{&Paragraph{Rule: true}}}, {Blocks: []Block{&Paragraph{Rule: true}}},
+		}}}},
+		&Paragraph{Rule: true, RightIndent: 50},
+	}}
+	rtf := string(WriteRTF(d))
+	for _, want := range []string{`\tqr\tx8000 `, `\tqr\tx1784 `, `\tqr\tx3784 `, `\tqr\tx7000 `} {
+		if !strings.Contains(rtf, want) {
+			t.Errorf("missing %s in\n%s", want, rtf)
+		}
+	}
+	d2, err := ReadRTF([]byte(rtf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d2.PlainText(); strings.Count(got, "---\n") != 2 {
+		t.Errorf("text %q", got)
+	}
+	for _, c := range d2.Blocks[1].(*Table).Rows[0].Cells {
+		if p := c.Blocks[0].(*Paragraph); !p.Rule {
+			t.Errorf("cell: %+v", p)
+		}
+	}
+	// Wine's RichEdit writes the tab without the underline.
+	d2, _ = ReadRTF([]byte(`{\rtf1{\*\generator Wine Riched20 2.0;}\pard\tx8000\sa120 \tab \par}`))
+	if p := d2.Blocks[0].(*Paragraph); !p.Rule {
+		t.Errorf("wine: %+v", p)
+	}
+	// A tab that is not underlined, and underlined text, are not rules.
+	d2, _ = ReadRTF([]byte(`{\rtf1\pard\tqr\tx8000\tab\par\ul\tab x\par}`))
+	for _, b := range d2.Blocks {
+		if b.(*Paragraph).Rule {
+			t.Errorf("a rule: %+v", b)
+		}
+	}
+}

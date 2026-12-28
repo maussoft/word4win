@@ -86,6 +86,7 @@ type paraProps struct {
 	ls, ilvl                   int // Word list override and level
 	hasIlvl                    bool
 	borderBottom               bool
+	tabStop                    bool // it has a tab stop of its own
 	style                      int
 }
 
@@ -841,6 +842,8 @@ func (r *rtfReader) word(word string, param int, hasParam bool) {
 		pp.ls = param
 	case "ilvl":
 		pp.ilvl, pp.hasIlvl = param, true
+	case "tx":
+		pp.tabStop = true
 	case "brdrb":
 		pp.borderBottom = true
 	case "f":
@@ -1205,7 +1208,7 @@ func (r *rtfReader) endParagraph(cellDepth int) {
 		}
 	}
 	text := p.Text()
-	if isRuleText(text) && len(p.Runs) > 0 || pp.borderBottom && strings.TrimSpace(text) == "" && !hasImage(p) {
+	if isRuleText(text) || pp.tabStop && r.isRuleTab(p) || pp.borderBottom && strings.TrimSpace(text) == "" && !hasImage(p) {
 		p.Rule, p.Runs, p.Align = true, nil, AlignLeft
 	}
 	r.pageBreak = false
@@ -1299,6 +1302,13 @@ func hasImage(p *Paragraph) bool {
 	return false
 }
 
+// isRuleTab recognises the underlined tab that WriteRTF makes of a rule.
+// Wine's RichEdit writes tabs without their formatting.
+func (r *rtfReader) isRuleTab(p *Paragraph) bool {
+	return len(p.Runs) == 1 && p.Runs[0].Text == "\t" && (p.Runs[0].Underline || r.wine)
+}
+
+// isRuleText recognises a line of dashes that is typed as a rule.
 func isRuleText(s string) bool {
 	s = strings.TrimSpace(s)
 	if len([]rune(s)) < 3 {
